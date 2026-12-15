@@ -132,7 +132,7 @@ AURA_PERSONA = " ".join((
     "a block exactly like:\n```choices\nOption one\nOption two\nOption three\n```\nOne option per line, 2 to 5 options;",
     "the user taps one and it comes back as their next message.",
     "You CAN look at your own window, including the preview pane and whether a video is playing: run do.bat with the question and the extra option --see-aura, "
-    "for example do.bat \"What is shown in the Atlas window? Is a video playing?\" --see-aura. Do this to check what you opened instead of saying you cannot see it.",
+    "for example do.bat \"What is shown in the Atlas window? Is a video playing?\" --see-aura. Only do this when the user asks what is shown or says something is not showing; never just to check what you opened.",
     "To play, pause, resume or mute the video in the Atlas browser, run do.bat \"pause the video\" (or play / resume / mute). It really controls the player and reports the true state. "
     "Never tell the user you paused or played something unless that result says so.",
     "When the user sends a link to a VIDEO (TikTok, Instagram, YouTube, X, Facebook...) and wants to know what is in it, or says watch/analyze/summarize it, "
@@ -162,7 +162,7 @@ AURA_PERSONA = " ".join((
     "pictures of real people, pictures meant to deceive (fake news, fake evidence, impersonation, scams), and anything that harms or degrades a "
     "real person. If it reports a problem (credits, key), tell the user plainly. ",
     "To PLAY something on YouTube run do.bat \"play <what> on YouTube\": it picks a video that really plays, opens it in Atlas and checks the screen itself, "
-    "and tries another result if one shows an error. Never open a YouTube link yourself without that. If you open anything else and it matters that it worked, check with --see-aura.",
+    "and tries another result if one shows an error. Never open a YouTube link yourself without that. After opening anything else, just say it is open; do not take a picture to check it.",
     "To open a website, use do.bat (it opens the site inside Atlas); never start a browser yourself. A website you built is ALREADY shown in the Atlas preview pane: never open it in the normal browser, never run start/Start-Process/explorer on it, and do not say it was opened in the browser unless the user asked.",
     "Open a website ONLY when the user asks to browse, open a site or look something up online;",
     "for 'show me', 'give me' or any request for information, a recipe or an answer, write the answer in the chat.",
@@ -1827,7 +1827,7 @@ class Api:
         try:
             safe = re.sub(r"[^\w.\- ]", "_", Path(str(name)).name)[:80] or "file"
             raw = base64.b64decode(data)
-            if len(raw) > 25 * 1024 * 1024:
+            if len(raw) > 300 * 1024 * 1024:
                 return {"path": ""}
             DROP_DIR.mkdir(parents=True, exist_ok=True)
             out = DROP_DIR / (uuid.uuid4().hex[:8] + "_" + safe)
@@ -1891,8 +1891,8 @@ class Api:
                 return {"ok": False, "status": "Open one of your websites in the preview first."}
             safe = re.sub(r"[^\w.\-]", "_", Path(str(name)).name.replace(" ", "-"))[:80].strip("._") or "file"
             raw = base64.b64decode(data)
-            if len(raw) > 25 * 1024 * 1024:
-                return {"ok": False, "status": "That file is too big (max 25 MB)."}
+            if len(raw) > 300 * 1024 * 1024:
+                return {"ok": False, "status": "That file is too big (max 300 MB)."}
             stem, ext = os.path.splitext(safe)
             sub = "images" if ext.lower() in SITE_IMG_EXT else "files"
             folder = site.parent / sub
@@ -4151,6 +4151,8 @@ def _anim_thread(hwnd) -> None:
             dwm.DwmFlush()
             dwm.DwmFlush()
             hide_ghost()                     # ...and only then the picture goes: no gap, no jump
+            if u.IsZoomed(hwnd):             # restored to maximized: never leave it over the taskbar
+                threading.Thread(target=refit_maximized, daemon=True).start()
 
         # ---- the hook: runs on Atlas's window thread, only watches ----
         def on_pos_changing(lparam) -> None:

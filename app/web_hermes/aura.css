@@ -1776,3 +1776,52 @@ body.cloud-only #pills, body.cloud-only #pillHint { display: none !important; }
 #updPop.news .up-txt b { font-size: 12.5px; font-weight: 500; line-height: 18px; }
 #updPop.news .up-txt span { display: none; }
 #updPop.staged { width: 260px; gap: 12px; padding: 14px 16px; }
+
+/* attached files in your message */
+.bubble .u-files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; white-space: normal; }
+.bubble .u-files:first-child { margin-top: 0; }
+.bubble .u-file { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 10px 4px 8px;
+  border: 1px solid var(--acc); border-radius: 8px; background: color-mix(in srgb, var(--acc) 16%, transparent);
+  font-size: .9em; font-weight: 600; line-height: 1.4; }
+.bubble .u-file svg { flex: 0 0 auto; width: 15px; height: 15px; fill: none; stroke: var(--acc); stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round; }
+.bubble .u-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* screen-size buttons also for an app running on this PC (not one of Atlas's own sites): no Edit/Publish/Auto there */
+#preview.is-app #psPick, #preview.is-app #psPub, #preview.is-app #psAuto, #preview.is-app .pv-pages { display: none; }
+
+/* phone / tablet = a real device shape, scaled to fit the panel (the site still gets the true screen size) */
+/* v2: stage + frame (bezel div sits behind the page, caption under it, rotate button) */
+.pv-bezel, .pv-cap, .ps-rot { display: none; }
+#preview.is-site[data-dev="phone"] .pv-bezel, #preview.is-site[data-dev="tablet"] .pv-bezel,
+#preview.is-site[data-dev="phone"] .pv-cap, #preview.is-site[data-dev="tablet"] .pv-cap { display: block; }
+#preview.is-site[data-dev="phone"] .ps-rot, #preview.is-site[data-dev="tablet"] .ps-rot { display: inline-flex; }
+#preview.is-site[data-dev="phone"] .pv-body, #preview.is-site[data-dev="tablet"] .pv-body {
+  background-color: var(--pv-bg);
+  background-image: radial-gradient(ellipse at 50% 42%, color-mix(in srgb, var(--hi) 7%, transparent), transparent 62%),
+    radial-gradient(circle, color-mix(in srgb, var(--hi) 11%, transparent) 1px, transparent 1.3px);
+  background-size: 100% 100%, 20px 20px; }
+#preview.is-site[data-dev="phone"] #pvFrame, #preview.is-site[data-dev="tablet"] #pvFrame,
+#preview.is-site[data-dev="phone"] .pv-bezel, #preview.is-site[data-dev="tablet"] .pv-bezel {
+  position: absolute; left: 50%; top: calc(50% - 14px); max-width: none; width: var(--dev-w, 390px); height: var(--dev-h, 844px);
+  border-radius: 40px; transform: translate(-50%, -50%) scale(var(--dev-s, 1)); }
+#preview.is-site[data-dev="tablet"] #pvFrame, #preview.is-site[data-dev="tablet"] .pv-bezel { border-radius: 26px; }
+#preview.is-site[data-dev="phone"] #pvFrame, #preview.is-site[data-dev="tablet"] #pvFrame { z-index: 1; box-shadow: none; }
+.pv-bezel { z-index: 0; pointer-events: none; background: #000;
+  box-shadow: 0 0 0 12px #0b0c0f, 0 0 0 13px #3b3e48, 0 0 0 14px rgba(0,0,0,.55), 0 34px 60px -12px rgba(0,0,0,.55), 0 10px 22px rgba(0,0,0,.28); }
+.pv-bezel::before, .pv-bezel::after { content: ""; position: absolute; width: 4px; border-radius: 2px; background: #2c2e36; }
+.pv-bezel::before { right: -17px; top: 22%; height: 11%; }                 /* power button */
+.pv-bezel::after { left: -17px; top: 16%; height: 7%; box-shadow: 0 78px 0 #2c2e36; }   /* volume buttons */
+#preview[data-rot="1"] .pv-bezel::before { right: auto; left: 22%; top: -17px; width: 11%; height: 4px; }
+#preview[data-rot="1"] .pv-bezel::after { left: 16%; top: -17px; width: 7%; height: 4px; box-shadow: 78px 0 0 #2c2e36; }
+.pv-cap { position: absolute; left: 0; right: 0; bottom: 14px; z-index: 2; text-align: center; pointer-events: none;
+  font-size: 11.5px; letter-spacing: .02em; white-space: pre; color: color-mix(in srgb, var(--hi) 52%, transparent); }
+#preview.dev-pop #pvFrame, #preview.dev-pop .pv-bezel, #preview.dev-pop .pv-cap { animation: devPop .32s ease both; }
+@keyframes devPop { from { opacity: 0; } to { opacity: 1; } }
+.ps-rot { height: 24px; width: 28px; align-items: center; justify-content: center; margin-right: 6px; padding: 0; border: 1px solid var(--line);
+  border-radius: 8px; background: transparent; color: var(--mute, inherit); cursor: pointer; }
+.ps-rot:hover { color: var(--hi); background: var(--hover); }
+.ps-rot[aria-pressed="true"] { color: var(--hi); background: var(--hover); }
+.ps-rot svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.ps-rot:focus-visible { outline: 2px solid var(--focus, #7b8cff); outline-offset: -2px; }
+@media (prefers-reduced-motion: reduce) { #preview.dev-pop #pvFrame, #preview.dev-pop .pv-bezel, #preview.dev-pop .pv-cap { animation: none; } }

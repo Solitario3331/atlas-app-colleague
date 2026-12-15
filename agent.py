@@ -104,6 +104,9 @@ except Exception:  # never let the helper stop the agent
         return False
 
 BROWSE_OK = True  # set per task in main()
+PC_OK = True      # set per task in main(): may the screen / mouse / keyboard be used?
+PC_ASK = re.compile(r"control the pc|screen ?shot|\b(my|the) screen\b|on screen|\bclick|\bmouse\b|\bdrag\b|\bscroll|"
+                    r"\btype\b|\bpress\b|\bkeyboard\b|\bwindow\b|\bsettings\b|user confirmed")
 
 BLOCKED = re.compile(
     r"(remove-item|\brm\b|\bdel\b|\berase\b|\brmdir\b|\brd\b|\bdocker|clear-content|clear-disk|format-|"
@@ -807,6 +810,10 @@ def main(task: str, images: list[str] | None = None) -> None:
     vary = bool(ANOTHER_ANSWER.search(request))
     BROWSE_OK = bool(wants_browser(task))
     tools = TOOLS if BROWSE_OK else [t for t in TOOLS if t["function"]["name"] != "open_website"]
+    global PC_OK   # no looking at the screen unless the request is about it (a short "yes" looks at the chat before it)
+    PC_OK = bool(PC_ASK.search(request) or (len(request.strip()) < 25 and PC_ASK.search(task.lower())))
+    if not PC_OK:
+        tools = [t for t in tools if t["function"]["name"] not in PC_TOOLS]
     log("THINK: " + ("on" if think else "off"))
     log("BROWSER: " + ("allowed" if BROWSE_OK else "not asked for"))
 
@@ -836,7 +843,8 @@ def main(task: str, images: list[str] | None = None) -> None:
                 print(f"[{step}] {name}: {json.dumps(args)[:200]}", flush=True)
             ev = agent_step(name, args)
             emit({"t": "step", "kind": ev.get("kind", "work"), "text": ev.get("text", ""), "detail": agent_detail(name, args)})
-            out = run_tool(name, args)
+            out = (run_tool(name, args) if PC_OK or name not in PC_TOOLS else
+                   "Not available: the user did not ask for screen, mouse or keyboard use. Finish without it.")
             emit({"t": "result", "out": clip_detail(out, DETAIL_OUT)})
             log(f"{name} {json.dumps(args)[:300]} -> {out[:300]}")
             sig = name + json.dumps(args, sort_keys=True)

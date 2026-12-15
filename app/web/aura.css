@@ -1510,3 +1510,23 @@ body.cloud-only #pills, body.cloud-only #pillHint { display: none !important; }
 #updPop.news .up-txt b { font-size: 12.5px; font-weight: 500; line-height: 18px; }
 #updPop.news .up-txt span { display: none; }
 #updPop.staged { width: 260px; gap: 12px; padding: 14px 16px; }
+
+/* attached files in your message */
+.bubble .u-files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; white-space: normal; }
+.bubble .u-files:first-child { margin-top: 0; }
+.bubble .u-file { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 10px 4px 8px;
+  border: 1px solid var(--acc); border-radius: 8px; background: color-mix(in srgb, var(--acc) 16%, transparent);
+  font-size: .9em; font-weight: 600; line-height: 1.4; }
+.bubble .u-file svg { flex: 0 0 auto; width: 15px; height: 15px; fill: none; stroke: var(--acc); stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round; }
+.bubble .u-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* screen-size buttons also for an app running on this PC (not one of Atlas's own sites): no Edit/Publish/Auto there */
+#preview.is-app #psPick, #preview.is-app #psPub, #preview.is-app #psAuto, #preview.is-app .pv-pages { display: none; }
+
+/* phone / tablet = a real device shape, scaled to fit the panel (the site still gets the true screen size) */
+#preview.is-site[data-dev="phone"] #pvFrame, #preview.is-site[data-dev="tablet"] #pvFrame {
+  position: absolute; left: 50%; top: 50%; max-width: none; width: 390px; height: 844px; border-radius: 40px;
+  box-shadow: 0 0 0 10px #101114, 0 0 0 11px #50535c, 0 18px 40px rgba(0,0,0,.35);
+  transform: translate(-50%, -50%) scale(var(--dev-s, 1)); }
+#preview.is-site[data-dev="tablet"] #pvFrame { width: 768px; height: 1024px; border-radius: 26px; }
