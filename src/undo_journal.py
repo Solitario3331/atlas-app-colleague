@@ -97,11 +97,19 @@ def summary(journal_dir) -> dict:
     if err or data is None:
         return {"changed": 0, "created": 0}
 
+    import filecmp
     changed = 0
     created = 0
+    files_dir = Path(journal_dir) / "files"
     for e in data.get("entries", []):
-        if e.get("existed") is True:
-            changed += 1
+        if e.get("existed") is True:   # only files that really differ now (a command may name a file without changing it)
+            p, b = Path(e.get("path", "")), files_dir / str(e.get("backup") or "")
+            try:
+                same = p.is_file() and b.is_file() and filecmp.cmp(str(p), str(b), shallow=False)
+            except OSError:
+                same = False
+            if not same:
+                changed += 1
         elif e.get("existed") is False:
             p = Path(e.get("path", ""))
             if p.exists() and p.is_file():

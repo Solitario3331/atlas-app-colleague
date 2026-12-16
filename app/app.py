@@ -610,6 +610,15 @@ def _claude_project_dir() -> Path:
     return Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(ROOT))
 
 
+def _memory_note() -> str:
+    """What Atlas remembers about the user, for models that cannot read it themselves (local and online models)."""
+    try:
+        known = memory_store.as_prompt(MEMORY_FILE, 2500)
+    except Exception:
+        known = ""
+    return ("\nWhat Atlas remembers about the user (use it when it helps):\n" + known) if known else ""
+
+
 def _who_line(cap) -> str:
     """Tells an OpenRouter model its own name and that it runs inside Atlas, so 'who are you?' gets an honest answer."""
     if not cap or cap.get("label") in (None, "Free router"):
@@ -635,19 +644,24 @@ def _effort_args(level=None) -> list:
     return ["--effort", level] if level in THINK_LEVELS else []
 
 
-def run_claude(prompt, model, extra=None, timeout=1800, should_stop=None, effort=None):
+def run_claude(prompt, model, extra=None, timeout=1800, should_stop=None, effort=None, undo_sid=None):
     """One-shot answer (Big project, Polish, Quick fallback). Returns None when Claude is not installed.
     Never hangs: the whole process tree is stopped on timeout or when should_stop() says so."""
     exe = shutil.which("claude")
     if exe is None:
         return None
     try:
+        env = _clean_env(effort)
+        undo = []
+        if undo_sid:   # files it changes can be put back with "Undo changes", like in a normal chat
+            env["AURA_UNDO_PTR"] = str(_undo_ptr(undo_sid))
+            undo = ["--settings", UNDO_SETTINGS]
         out, err, code, reason = no_window.run_capture(
             [exe, "-p", "--model", model, "--permission-mode", "bypassPermissions",
              "--append-system-prompt", AURA_PERSONA,
              "--disallowedTools", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode"]
-            + _effort_args(effort) + (extra or []),
-            timeout, cwd=str(ROOT), env=_clean_env(effort), input_text=prompt, should_stop=should_stop)
+            + undo + _effort_args(effort) + (extra or []),
+            timeout, cwd=str(ROOT), env=env, input_text=prompt, should_stop=should_stop)
         if reason == "stopped":
             return "Stopped."
         if reason == "timeout":
@@ -1135,6 +1149,8 @@ def _export_docx(title, parts) -> bytes:
                 paras.append({"style": "quote", "runs": chat_md.runs(b["text"])})
             elif k == "hr":
                 paras.append({"style": "rule", "runs": []})
+            elif k == "table":
+                paras.append({"table": [[chat_md.runs(c) for c in row] for row in b["rows"]]})
             else:
                 paras.append({"style": "normal", "runs": chat_md.runs(b["text"])})
     return docx_lite.build(paras, title)
@@ -1172,6 +1188,11 @@ def _export_html(title, parts) -> str:
                 body.append("<blockquote>%s</blockquote>" % inline(b["text"]))
             elif k == "hr":
                 body.append("<hr>")
+            elif k == "table":
+                rows = b["rows"]
+                head = "".join("<th>%s</th>" % inline(c) for c in rows[0])
+                rest = "".join("<tr>%s</tr>" % "".join("<td>%s</td>" % inline(c) for c in r) for r in rows[1:])
+                body.append("<table><thead><tr>%s</tr></thead><tbody>%s</tbody></table>" % (head, rest))
             else:
                 body.append("<p>%s</p>" % inline(b["text"]))
         body.append("</section>")
@@ -1184,7 +1205,9 @@ def _export_html(title, parts) -> str:
            "pre{font:9pt/1.45 Consolas,monospace;background:#f4f4f5;border-radius:4pt;padding:7pt 9pt;white-space:pre-wrap;"
            "word-break:break-word;margin:0 0 6pt}code{font:9pt Consolas,monospace;background:#f1f1f3;padding:0 2pt;border-radius:2pt}"
            "blockquote{margin:0 0 6pt;padding-left:9pt;border-left:3px solid #ccc;color:#555;font-style:italic}"
-           "hr{border:0;border-top:1px solid #ddd;margin:8pt 0}")
+           "hr{border:0;border-top:1px solid #ddd;margin:8pt 0}"
+           "table{border-collapse:collapse;margin:2pt 0 8pt;font-size:9.5pt}th,td{border:1px solid #d6d6d6;padding:3pt 8pt;text-align:left;vertical-align:top}"
+           "th{background:#f4f4f5;font-weight:600}")
     return ('<!doctype html><html><head><meta charset="utf-8"><title>%s</title><style>%s</style></head><body>'
             '<h1>%s</h1><div class="sub">Atlas chat · saved %s</div>%s</body></html>'
             % (_h.escape(title), css, _h.escape(title), time.strftime("%d %b %Y, %H:%M"), "".join(body)))
@@ -1536,7 +1559,7 @@ _HOOK_PY = Path(sys.executable).with_name("python.exe")
 if not _HOOK_PY.exists():
     _HOOK_PY = Path(shutil.which("python") or sys.executable)
 UNDO_SETTINGS = json.dumps({"hooks": {"PreToolUse": [{
-    "matcher": "Write|Edit|MultiEdit|NotebookEdit",
+    "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell",
     "hooks": [{"type": "command", "timeout": 30, "command": '"{}" "{}"'.format(
         _HOOK_PY.as_posix(), (ROOT / "src" / "undo_hook.py").as_posix())}]}]}})
 
@@ -1578,7 +1601,7 @@ def _ollama_models() -> list:
     try:
         import requests
         url = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
-        data = requests.get(url + "/api/tags", timeout=2).json().get("models", [])
+        data = requests.get(url + "/api/tags", timeout=(0.4, 2)).json().get("models", [])   # Ollama off: give up fast
         try:
             main = (ROOT / "model.txt").read_text(encoding="utf-8").strip() or "qwen3.8:27b"
         except OSError:
@@ -1936,7 +1959,7 @@ class Api:
         if it.get("mode") == "claude" or CLOUD_ONLY:
             r = self.chat_send(sid, text, mode="atlas")
         else:
-            r = self.job_start(sid, text, "local")
+            r = self.job_start(sid, text, "qwen")   # the free local helper (an unknown mode name used to fall back to Claude)
         _log("scheduled task {} started: {}".format(it.get("id"), r))
         self._notify("Scheduled task started", text + " (see the chat list, project Scheduled)")
         win = getattr(self, "_main_win", None)
@@ -2921,7 +2944,10 @@ class Api:
                     break
             import socket
             import requests
-            for url, port, t in rows:
+            from concurrent.futures import ThreadPoolExecutor
+
+            def probe(row):   # all addresses at once: a dead one no longer makes the list wait
+                url, port, t = row
                 alive, title = False, ""
                 try:
                     socket.create_connection(("127.0.0.1", port), timeout=0.25).close()
@@ -2931,7 +2957,10 @@ class Api:
                     title = mt.group(1).strip() if mt else ""
                 except Exception:
                     pass
-                out.append({"kind": "url", "title": title or ("localhost:%d" % port), "url": url, "sub": "localhost:%d" % port, "alive": alive, "t": t})
+                return {"kind": "url", "title": title or ("localhost:%d" % port), "url": url, "sub": "localhost:%d" % port, "alive": alive, "t": t}
+            if rows:
+                with ThreadPoolExecutor(max_workers=len(rows)) as pool:
+                    out.extend(pool.map(probe, rows))
             out.sort(key=lambda r: r.get("t") or 0, reverse=True)
             return out[:int(limit)]
         except Exception as exc:
@@ -3240,7 +3269,7 @@ class Api:
             if mode == "auto" and self._local_failed(reply):
                 self._job_event(job, {"t": "step", "kind": "work", "text": "Getting extra help"})
                 reply, who = self._one_shot("Qwen could not do this task, do it yourself and follow CLAUDE.md: " + text,
-                                            HELPER_MODEL, "Claude", None, CLAUDE_TIMEOUTS["auto"], stop)
+                                            HELPER_MODEL, "Claude", None, CLAUDE_TIMEOUTS["auto"], stop, undo_sid=sid)
             else:
                 who = "Qwen"
             if reply.startswith("Error:"):
@@ -3248,7 +3277,7 @@ class Api:
             return reply, who
         if mode == "polish":
             return self._polish(sid, text, stop)
-        return self._one_shot(text, AURA_MODEL, "Claude", _claude_session(sid), CLAUDE_TIMEOUTS["claude"], stop)
+        return self._one_shot(text, AURA_MODEL, "Claude", _claude_session(sid), CLAUDE_TIMEOUTS["claude"], stop, undo_sid=sid)
 
     @staticmethod
     def _job_think(job, acc, piece):
@@ -3296,6 +3325,7 @@ class Api:
         try:
             msgs = [{"role": "system", "content": "You are %s, an AI model running on the user's own PC and being used inside the Atlas desktop app. If asked who you are, say so. " % model.split("/")[-1] + OL_SYSTEM},
                     {"role": "user", "content": text}]
+            msgs[0]["content"] += _memory_note()
             if images:   # pictures go to models that can see; the others are told they were sent
                 try:
                     eyes = "vision" in (requests.post(url + "/api/show", json={"model": model}, timeout=3).json().get("capabilities") or [])
@@ -3365,7 +3395,7 @@ class Api:
             return (reply if opened else self._or_reply(reply)), "Local"   # it opened the page itself: no second copy
         except Exception as exc:
             _log("ollama chat failed: " + repr(exc))
-            return "Could not reach Ollama on this PC. Is it running?", "App"
+            return "Atlas's local helper (Ollama) is not running on this PC. Start Ollama (or restart the PC), then try again.", "App"
 
     def _ask_openrouter(self, text, model_id, job, images=None):
         """One message to an OpenRouter model (plain chat, streamed into the page). Returns (reply, who).
@@ -3394,7 +3424,7 @@ class Api:
                     user = [{"type": "text", "text": user}] + [{"type": "image_url", "image_url": {"url": "data:%s;base64,%s" % (im.get("media_type", "image/png"), im["data"])}} for im in images]
                 elif images:
                     user = "[The user attached {n} picture(s), but you cannot see pictures. Say so briefly, then help with the text if there is any.]\n\n".format(n=len(images)) + user
-                for piece in gw.chat(mid, [{"role": "system", "content": OR_SYSTEM + _who_line(caps.get(mid))}, {"role": "user", "content": user}],
+                for piece in gw.chat(mid, [{"role": "system", "content": OR_SYSTEM + _who_line(caps.get(mid)) + _memory_note()}, {"role": "user", "content": user}],
                                      max_tokens=6000, reasoning=_or_reasoning(caps.get(mid)),
                                      on_think=lambda p, t=thought: self._job_think(job, t, p)):
                     if job and job["stopped"]:
@@ -3470,8 +3500,8 @@ class Api:
             _log("could not save the answer: " + repr(exc))
 
     @staticmethod
-    def _one_shot(prompt, model, who, extra=None, timeout=1800, stop=None, effort=None):
-        reply = run_claude(prompt, model, extra, timeout, stop, effort)
+    def _one_shot(prompt, model, who, extra=None, timeout=1800, stop=None, effort=None, undo_sid=None):
+        reply = run_claude(prompt, model, extra, timeout, stop, effort, undo_sid)
         if reply is None:
             return NOT_SET_UP, "App"
         if reply in (NOT_SIGNED_IN, TRY_AGAIN, INTERNAL_ERROR) or reply.startswith("Atlas took too long"):
@@ -3733,7 +3763,7 @@ class Api:
         prompt = ("FINAL POLISH, one pass only: " + text + ". Make the project more modern, professional and solid"
                   " (design/UX, structure, error handling, speed, small bugs). Focused edits only inside this folder,"
                   " never delete files, confirm nothing broke, reply in 3-5 lines." + site_note)
-        return self._one_shot(prompt, POLISH_MODEL, "Opus", extra, CLAUDE_TIMEOUTS["polish"], stop, "high")  # Polish always thinks
+        return self._one_shot(prompt, POLISH_MODEL, "Opus", extra, CLAUDE_TIMEOUTS["polish"], stop, "high", undo_sid=sid)  # Polish always thinks
 
     # ---- updates ----
     def check_update(self) -> dict:
@@ -6024,7 +6054,13 @@ def main() -> None:
         text_select=True,
     )
     try:
-        webview.start(_set_window_icon)
+        # a saved (not private) browser profile: settings, theme, effort, panel sizes... survive a restart
+        store = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "Atlas" / "webview"
+        try:
+            store.mkdir(parents=True, exist_ok=True)
+            webview.start(_set_window_icon, private_mode=False, storage_path=str(store))
+        except TypeError:   # an older pywebview without these options
+            webview.start(_set_window_icon)
     finally:
         api_obj._shutdown()
         api_obj._install_staged()

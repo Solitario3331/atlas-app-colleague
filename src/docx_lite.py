@@ -148,6 +148,25 @@ def _paragraph_xml(p):
     return '<w:p>%s%s</w:p>' % (ppr, "".join(body))
 
 
+def _table_xml(rows):
+    """A simple bordered table; the first row is the header (bold). Cells hold plain text or runs."""
+    border = "".join('<w:%s w:val="single" w:sz="4" w:space="0" w:color="BFBFBF"/>' % s for s in ("top", "left", "bottom", "right", "insideH", "insideV"))
+    out = ['<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblBorders>%s</w:tblBorders>'
+           '<w:tblCellMar><w:left w:w="100" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tblCellMar></w:tblPr>' % border]
+    width = max((len(r) for r in rows), default=0)
+    out.append("<w:tblGrid>%s</w:tblGrid>" % ('<w:gridCol w:w="%d"/>' % (9600 // max(1, width)) * width))
+    for k, row in enumerate(rows):
+        out.append("<w:tr>")
+        for c in list(row) + [""] * (width - len(row)):
+            runs = c if isinstance(c, list) else [{"text": str(c)}]
+            if k == 0:
+                runs = [dict(r, bold=True) for r in runs]
+            out.append("<w:tc><w:tcPr><w:tcW w:w=\"0\" w:type=\"auto\"/></w:tcPr>%s</w:tc>" % _paragraph_xml({"style": "normal", "runs": runs}))
+        out.append("</w:tr>")
+    out.append("</w:tbl>")
+    return "".join(out) + _paragraph_xml({"style": "normal", "runs": []})
+
+
 def _document_xml(paragraphs):
     if not isinstance(paragraphs, list):
         paragraphs = []
@@ -155,7 +174,7 @@ def _document_xml(paragraphs):
     for p in paragraphs:
         if not isinstance(p, dict):
             continue
-        ps.append(_paragraph_xml(p))
+        ps.append(_table_xml(p["table"]) if isinstance(p.get("table"), list) else _paragraph_xml(p))
     sect = (
         '<w:sectPr>'
         '<w:pgSz w:w="11906" w:h="16838"/>'

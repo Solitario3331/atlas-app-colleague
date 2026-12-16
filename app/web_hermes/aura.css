@@ -2558,3 +2558,6 @@ summary.hw-line:hover .hw-l { color: var(--hi); }
 /* narrow panel: the address keeps its room (forward hides, then Preview / Code move into the ... menu) */
 @container (max-width: 520px) { #preview #pvFwd { display: none; } #preview .pv-bar .ps-view button { padding: 0 7px; } }
 @container (max-width: 440px) { #preview.is-site .pv-bar .ps-view { display: none; } }
+
+:root[data-theme="light"] #preview.is-site[data-dev="phone"] .pv-body, :root[data-theme="light"] #preview.is-site[data-dev="tablet"] .pv-body {
+  background-image: radial-gradient(60% 55% at 50% 45%, rgba(255,255,255,.7), transparent 70%), linear-gradient(180deg, transparent 55%, rgba(0,0,0,.05)); }

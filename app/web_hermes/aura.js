@@ -788,6 +788,7 @@
     el._anim = requestAnimationFrame(step);
   }
   function whenRendered(el, f) { if (el && el._anim) (el._after = el._after || []).push(f); else f(); }
+  window.__testRender = function (el, t) { renderRich(el, t); }; window.__testSmooth = smoothRender;   // for the smoothness test
   function addBubble(role, text, kind) {
     var wrap = document.createElement("div");
     wrap.className = "msg " + role;
@@ -3525,7 +3526,7 @@
     var more = document.createElement("button"); more.type = "button"; more.id = "pvMore"; more.title = "More"; more.setAttribute("aria-label", "More"); more.setAttribute("aria-haspopup", "menu");
     more.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/></svg><i class="pv-dot" hidden></i>';
     bar.appendChild(more);
-    more.addEventListener("click", function (e) { e.stopPropagation(); moreMenu(); });
+    more.addEventListener("click", function (e) { e.stopPropagation(); moreMenu(e.detail === 0); });   // focus the first item only for keyboard users
     /* phone / tablet: only after you pick them in the menu; a small floating bar to rotate or go back */
     var db = document.createElement("div"); db.id = "pvDevBar"; db.setAttribute("role", "toolbar"); db.setAttribute("aria-label", "Screen size");
     db.innerHTML = '<div class="pdb-seg"><button type="button" data-dev="phone">Phone</button><button type="button" data-dev="tablet">Tablet</button></div>' +
@@ -3563,7 +3564,7 @@
   })();
   function copyAddr() { var u = curUrl ? cleanUrl(curUrl) : ""; if (!u) { toast("No page open."); return; } copyText(u).then(function () { toast("Address copied."); }); }
   function closeMore() { var m = $("pvMoreMenu"); if (m) m.remove(); }
-  function moreMenu() {
+  function moreMenu(byKeyboard) {
     if ($("pvMoreMenu")) { closeMore(); return; }
     var btn = $("pvMore"), m = document.createElement("div"); m.id = "pvMoreMenu"; m.className = "mode-pop pv-more"; m.setAttribute("role", "menu");
     function item(icon, label, fn, on, cls) {
@@ -3603,7 +3604,7 @@
     item(I.ext, "Open in my browser", function () { $("pvOpen").click(); });
     var r = btn.getBoundingClientRect(), pr = pane.getBoundingClientRect();
     m.style.position = "absolute"; m.style.top = (r.bottom - pr.top + 6) + "px"; m.style.right = Math.max(8, pr.right - r.right) + "px"; m.style.left = "auto"; m.style.zIndex = "90";
-    pane.appendChild(m); var f = m.querySelector(".mode-opt"); if (f) f.focus();
+    pane.appendChild(m); var f = m.querySelector(".mode-opt"); if (f && byKeyboard) f.focus();
   }
   document.addEventListener("click", function (e) { var m = $("pvMoreMenu"); if (m && !m.contains(e.target)) closeMore(); });
   document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeMore(); });
@@ -4738,7 +4739,8 @@
     restored.then(refreshSessions).then(function () {
       if (sessions.length && sessions[0].title === "New chat") return openSession(sessions[0].id);
       return newChat();
-    }).catch(function () { try { newChat(); } catch (e) { /* nothing more to do */ } });
+    }).catch(function () { try { newChat(); } catch (e) { /* nothing more to do */ } })
+      .then(function () { if (window.__splashDone) window.__splashDone(); });
     pollOpen();
     pollBusy();
     syncMax();
@@ -5387,9 +5389,9 @@
       setTimeout(function () {
         s.classList.add("hide");
         setTimeout(function () { if (stopLoader) stopLoader(); s.remove(); }, 400);
-      }, Math.max(0, 2400 - (Date.now() - t0)));
+      }, Math.max(0, 700 - (Date.now() - t0)));   // short enough to feel instant, long enough not to flash
     }
-    if (document.readyState === "complete") hide(); else window.addEventListener("load", hide);
+    window.__splashDone = hide;   // called as soon as the first chat is on screen
     setTimeout(hide, 6000); // failsafe: never stay on the loading screen
   })();
 

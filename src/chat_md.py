@@ -40,6 +40,17 @@ def blocks(text):
             out.append({"kind": "code", "text": "\n".join(code_lines)})
             continue
 
+        # 1b. Table: | a | b | with a |---|---| line under the header
+        if re.fullmatch(r"\s*\|.*\|\s*", line) and i + 1 < n and re.fullmatch(r"\s*\|[\s:|-]*-[\s:|-]*\|\s*", lines[i + 1]):
+            flush()
+            rows = [line]
+            i += 2
+            while i < n and re.fullmatch(r"\s*\|.*\|\s*", lines[i]):
+                rows.append(lines[i])
+                i += 1
+            out.append({"kind": "table", "rows": [[c.strip() for c in r.strip()[1:-1].split("|")] for r in rows]})
+            continue
+
         # 2. Rule
         if re.fullmatch(r"\s*(-{3,}|\*{3,}|_{3,})\s*", line):
             flush()
