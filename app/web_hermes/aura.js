@@ -3408,12 +3408,20 @@
   function paintTabs() {
     var el = $("pvTabs"); if (!el) return;
     el.innerHTML = "";
+    var home = tabs.filter(function (t) { return t.kind === "new"; })[0] || mkTab("new");   // Overview is not a tab: always there, first, can't be closed
+    tabs = [home].concat(tabs.filter(function (t) { return t.kind !== "new"; }));
     tabs.forEach(function (t) {
       t.title = liveTitle(t);
       var d = document.createElement("div"); d.className = "pv-tabbtn" + (t === activeTab ? " on" : ""); d.setAttribute("role", "tab"); d.tabIndex = 0;
       d.setAttribute("aria-selected", t === activeTab ? "true" : "false"); d.dataset.id = t.id; d.title = t.title;
       d.innerHTML = TAB_ICON[t.kind === "new" ? "overview" : t.kind];
       var sp = document.createElement("span"); sp.className = "pt-title"; sp.textContent = t.title; d.appendChild(sp);
+      if (t.kind === "new") {
+        d.classList.add("home"); d.setAttribute("aria-label", "Overview");
+        d.addEventListener("click", function () { if (t !== activeTab) activate(t); });
+        d.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (t !== activeTab) activate(t); } });
+        el.appendChild(d); return;
+      }
       var x = document.createElement("button"); x.type = "button"; x.className = "pv-x"; x.tabIndex = -1; x.setAttribute("aria-label", "Close tab"); x.title = "Close tab";
       x.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>';
       x.addEventListener("click", function (e) { e.stopPropagation(); closeTab(t); });
@@ -3441,7 +3449,7 @@
     if (activeTab && activeTab.kind === "new") paintOverview();
     var on = el.querySelector(".pv-tabbtn.on"); if (on && on.scrollIntoView) { try { on.scrollIntoView({ block: "nearest", inline: "nearest" }); } catch (x) { /* ignore */ } }
   }
-  var PLUS_ITEMS = [["new", "Overview", "overview"], ["preview", "Preview", "preview"], ["browser", "Browser", "browser"], ["term", "Terminal", "term"], ["files", "Files", "files"]];
+  var PLUS_ITEMS = [["preview", "Preview", "preview"], ["browser", "Browser", "browser"], ["term", "Terminal", "term"], ["files", "Files", "files"]];
   function closePlus() { var m = $("pvPlusMenu"); if (m) m.remove(); var b = $("pvNewTab"); if (b) b.setAttribute("aria-expanded", "false"); }
   function plusMenu(btn) {   // the + button: Preview, Browser, Terminal, Files
     if ($("pvPlusMenu")) { closePlus(); return; }
@@ -3532,7 +3540,10 @@
     if (t.kind !== "term" && ptTimer) { clearInterval(ptTimer); ptTimer = 0; }
     paintTabs();
   }
-  function newTab(kind) { var t = mkTab(kind || "new"); tabs.push(t); if (t.kind === "term") t.n = tabs.filter(function (x) { return x.kind === "term"; }).length; setPaneOpen(true); activate(t); return t; }
+  function newTab(kind) {
+    var home = (kind || "new") === "new" && tabs.filter(function (x) { return x.kind === "new"; })[0];
+    if (home) { setPaneOpen(true); activate(home); return home; }
+    var t = mkTab(kind || "new"); tabs.push(t); if (t.kind === "term") t.n = tabs.filter(function (x) { return x.kind === "term"; }).length; setPaneOpen(true); activate(t); return t; }
   function convertTab(t, kind) {   // an empty "new tab" turns into a browser / files / terminal
     t.kind = kind; if (kind === "term") t.n = tabs.filter(function (x) { return x.kind === "term"; }).length;
     t.url = ""; t.hist = []; t.hpos = -1; t.site = null; t.sitePage = ""; t.devRoot = "";
@@ -3547,7 +3558,7 @@
     return newTab(kind);
   }
   function closeTab(t) {
-    var i = tabs.indexOf(t); if (i < 0) return;
+    var i = tabs.indexOf(t); if (i < 0 || t.kind === "new") return;
     if (t.kind === "term") { try { api.shell_close(t.id).catch(noop); } catch (e) { /* ignore */ } try { if (t.term) t.term.dispose(); } catch (e) { /* ignore */ } if (t.host) t.host.remove(); }
     tabs.splice(i, 1);
     if (t === activeTab) {

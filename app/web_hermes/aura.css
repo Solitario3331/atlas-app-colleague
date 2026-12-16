@@ -2444,3 +2444,8 @@ body.cloud-only #pills, body.cloud-only #pillHint { display: none !important; }
 #pvChoose .ns-prow b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; color: var(--hi); }
 #pvChoose .ns-prow small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--dim); }
 #pvChoose .ns-prev { margin-top: 24px; }
+
+/* Overview is not a tab: a fixed icon in front of the tabs, no close */
+.pv-tabbtn.home { flex: none; min-width: 0; width: 36px; padding: 0; gap: 0; justify-content: center; }
+.pv-tabbtn.home svg { display: block; }
+.pv-tabbtn.home .pt-title { display: none; }

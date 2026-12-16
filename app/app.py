@@ -552,12 +552,31 @@ def _claude_session(sid) -> list:
             f.write_text(saved, encoding="utf-8")
             return ["--session-id", saved]
         if saved:
+            proj = _claude_project_dir()
+            if proj.is_dir() and not (proj / (saved + ".jsonl")).exists():
+                return ["--session-id", saved]  # stopped before the conversation was first saved: nothing to resume
             return ["--resume", saved]
         new = str(uuid.uuid4())
         f.write_text(new, encoding="utf-8")
         return ["--session-id", new]
     except OSError:
         return []
+
+
+def _online() -> bool:
+    """Can the Claude service be reached at all? (Any HTTP answer counts.)"""
+    import urllib.error
+    import urllib.request
+    try:
+        urllib.request.build_opener().open("https://api.anthropic.com", timeout=5).close()
+    except urllib.error.HTTPError as exc:
+        return exc.code != 407
+    except Exception:
+        return False
+    return True
+
+
+NO_INTERNET = "No internet connection. Check your internet and send your message again."
 
 
 def _context_tokens(transcript: Path) -> int:
@@ -1608,6 +1627,7 @@ class Api:
         self._jobs_lock = threading.Lock()
         self._local_lock = threading.Lock()  # one local-helper task at a time (one graphics card)
         self._reaper_on = False
+        self._sending = set()  # chats whose message is being handed over right now
         self._handoff_busy = set()
         self._handoff_lock = threading.Lock()
         self._servers = {}                   # website folder -> local preview server
@@ -3382,6 +3402,9 @@ class Api:
         if job["stopped"]:
             reply, who = "Stopped.", "Note"
         with job["lock"]:  # saving + "done" together, so open_chat never sees one without the other
+            if job.get("closed"):  # the app is closing; that was already noted in the chat
+                job["busy"] = False
+                return
             self._save_answer(sid, reply, who)
             job["busy"] = False
             ev = {"t": "done", "text": reply, "error": who == "App", "note": who == "Note"}
@@ -4284,11 +4307,51 @@ class Api:
                                                "data": im["data"]}} for im in images]
         return blocks + [{"type": "text", "text": text or "What is in this picture?"}], bool(carried)
 
+    def _watch_online(self, sid, st, turn):
+        """Without internet the model retries silently for many minutes: say so instead."""
+        fails = 0
+        while True:
+            time.sleep(3)
+            if not st.get("busy") or st["stopped"] or st.get("started") != turn or st["proc"].poll() is not None:
+                return
+            if time.time() - st["last"] < 8:
+                fails = 0
+                continue
+            if _online():
+                fails = 0
+                time.sleep(12)
+                continue
+            fails += 1
+            if fails < 2:
+                continue
+            with st["lock"]:
+                if not st.get("busy") or st["stopped"] or st.get("started") != turn:
+                    return
+                partial = st["tr"].saved_text()
+                if partial:
+                    self._save_reply(sid, partial)
+                self._save_answer(sid, NO_INTERNET, "App")
+                st["busy"], st["stopped"] = False, True
+                self._publish(st, [{"t": "done", "error": True, "text": NO_INTERNET}])
+            _kill_tree(st["proc"])
+            return
+
     def chat_send(self, sid, text, images=None, mode="claude", now=False) -> dict:
+        sid = str(sid)
+        if now:
+            self._make_room(sid)
+        with self._jobs_lock:
+            if sid in self._sending:
+                return {"ok": False, "error": WORKING_ELSEWHERE}
+            self._sending.add(sid)
         try:
-            sid = str(sid)
-            if now:
-                self._make_room(sid)
+            return self._chat_send(sid, text, images, mode)
+        finally:
+            with self._jobs_lock:
+                self._sending.discard(sid)
+
+    def _chat_send(self, sid, text, images, mode) -> dict:
+        try:
             if self._chat_working(sid):
                 return {"ok": False, "error": WORKING_ELSEWHERE}
             text = text or ""
@@ -4316,6 +4379,7 @@ class Api:
                         st["line"], st["retried"] = line, False
                     st["proc"].stdin.write(line)
                     st["proc"].stdin.flush()
+                    threading.Thread(target=self._watch_online, args=(sid, st, st["started"]), daemon=True).start()
                     break
                 except (OSError, ValueError) as exc:
                     _log("chat_send write failed (attempt {}): {}".format(attempt, repr(exc)))
@@ -4419,11 +4483,26 @@ class Api:
         """The window closed: stop every helper this app started."""
         with self._chats_lock:
             sids = list(self._chats)
+        closed = "Atlas was closed before this answer was finished."
         for sid in sids:
+            st = self._chats.get(sid)
+            if st:
+                with st["lock"]:  # closed in the middle of an answer: keep what was written
+                    if st.get("busy") and not st["stopped"]:
+                        partial = st["tr"].saved_text()
+                        if partial:
+                            self._save_reply(sid, partial)
+                        self._save_answer(sid, closed, "Note")
+                        st["busy"] = False
+                    st["stopped"] = True
             self._stop_chat(sid)
         with self._jobs_lock:
-            jids = list(self._jobs)
-        for sid in jids:
+            jobs = list(self._jobs.items())
+        for sid, job in jobs:
+            with job["lock"]:
+                if job.get("busy"):
+                    job["closed"] = True
+                    self._save_answer(sid, closed, "Note")
             self._stop_job(sid, quiet=True)
         self.term_restart()
         with self._srv_lock:  # website previews: free their ports
