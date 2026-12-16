@@ -2648,7 +2648,7 @@
   var lastSite = null, hist = [], hpos = -1, curUrl = "", navSeq = 0;
   var pane = $("preview"), frame = $("pvFrame"), host = $("pvOverlayHost");
 
-  function isLocalUrl(u) { return /^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/i.test(u); }
+  function isLocalUrl(u) { return /^https?:\/\/(127\.0\.0\.1|localhost|[a-z0-9-]+\.localhost)(:|\/|$)/i.test(u); }   // *.localhost (iris.localhost:3300) is this PC too
   function cleanUrl(u) { return u.replace(/[?&]t=\d+$/, ""); }
   function embedUrl(u) {
     var m = u.match(/^https?:\/\/(?:www\.|m\.)?youtube\.com\/watch\?(?:[^#]*&)?v=([\w-]{6,20})/i)
@@ -2792,7 +2792,7 @@
     return u;
   }
   var lastDevLog = "", devRoot = "";
-  function isDevUrl(u) { var m = /^https?:\/\/(?:localhost|127\.0\.0\.1):(\d+)/i.exec(u || ""); return !!m && +m[1] <= 20000; }   // a project's dev server (Atlas's own site servers use high random ports)
+  function isDevUrl(u) { var m = /^https?:\/\/(?:localhost|127\.0\.0\.1|[a-z0-9-]+\.localhost):(\d+)/i.exec(u || ""); return !!m && +m[1] <= 20000; }   // a project's dev server (Atlas's own site servers use high random ports)
   function showingApp() { return !showingSite() && isDevUrl(curUrl); }
   function hasProject() { return showingSite() || showingApp(); }
   function projectBase() { return showingSite() ? (lastSite && lastSite.path) : devRoot; }
@@ -3469,7 +3469,7 @@
   function siteKey(u) {   // the same site, whatever the page, cache-buster or localhost/127.0.0.1 spelling
     try {
       var x = new URL(String(u));
-      if (/^(localhost|127\.0\.0\.1)$/i.test(x.hostname)) return "local:" + x.port;
+      if (/^(localhost|127\.0\.0\.1)$|\.localhost$/i.test(x.hostname)) return "local:" + x.port;
       return (x.origin + x.pathname).replace(/\/+$/, "").toLowerCase();
     } catch (e) { return String(u || ""); }
   }
@@ -3527,7 +3527,7 @@
       else navigate(t.url, false);
     } else if (t.kind === "files") { pfPath = t.path || ""; loadFiles(pfPath); }
     else if (t.kind === "term") showTermTab(t);
-    else if (t.kind === "preview") { loadStartSites(); setTimeout(function () { var i = $("ncInput"); if (i) i.focus(); }, 40); }
+    else if (t.kind === "preview") { var ni = $("ncInput"); if (ni) ni.value = ""; prevShowAll = false; loadStartSites(); setTimeout(function () { var i = $("ncInput"); if (i) i.focus(); }, 40); }   // a fresh Preview page starts without an old search
     else paintOverview();
     if (t.kind !== "term" && ptTimer) { clearInterval(ptTimer); ptTimer = 0; }
     paintTabs();
@@ -3613,7 +3613,16 @@
     api.poll_open().then(function (list) {
       if (list && list.length) {   // the assistant was asked to open a page (preview it, show it): it opens in its own Browser tab
         var u = list[list.length - 1]; uiLog("open request: " + u);
-        openInPane(u);
+        var pm = /^https?:\/\/127\.0\.0\.1:(\d+)\//.exec(u);
+        if (pm && +pm[1] > 20000 && api.site_from_url) {   // one of Atlas's own sites: open it as a site (name, Code, Annotate)
+          api.site_from_url(u).then(function (r) {
+            if (!r || !r.found) { openInPane(u); return; }
+            var ex = tabs.filter(function (t) { return t.kind === "browser" && siteKey(t === activeTab ? curUrl : t.url) === siteKey(u); })[0];
+            setPaneOpen(true);
+            if (ex) { if (ex !== activeTab) activate(ex); } else if (activeTab && activeTab.kind === "preview") convertTab(activeTab, "browser"); else newTab("browser");
+            showSite(r, true);
+          }).catch(function () { openInPane(u); });
+        } else openInPane(u);
       }
     }).catch(noop).then(function () { setTimeout(pollOpen, 1500); });
   }
@@ -5195,7 +5204,7 @@
       });
       it.appendChild(star);
       it.insertAdjacentHTML("beforeend", CHECK);
-      it.addEventListener("click", function () { p.click(); closeMenu(true); });
+      it.addEventListener("click", function () { p.click(); syncMode(); closeMenu(true); });   // the button shows the new model at once
       it.addEventListener("mousemove", function () { setKb(items().indexOf(it), false); });
       menu.appendChild(it);
     }

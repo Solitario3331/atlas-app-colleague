@@ -911,8 +911,13 @@ class _DevProxyHandler(http.server.BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(data)
                 return
+            if (self.headers.get("Upgrade") or "").lower() == "websocket" or "text/event-stream" in (self.headers.get("Accept") or ""):
+                self.send_response(501)   # live-reload channels are not passed through: answer at once instead of holding a thread
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             hdrs = {k: v for k, v in self.headers.items()
-                    if k.lower() not in ("host", "accept-encoding", "connection", "content-length", "origin", "referer")}
+                    if k.lower() not in ("host", "accept-encoding", "connection", "content-length", "origin", "referer", "upgrade")}
             hdrs["Accept-Encoding"] = "identity"
             hdrs["Host"] = self.target.split("://", 1)[1]
             r = requests.request(self.command, self.target + path, headers=hdrs, data=body, allow_redirects=False, timeout=60)
@@ -2667,7 +2672,7 @@ class Api:
         try:
             u = urllib.parse.urlparse(str(url))
             port = u.port
-            if not port or (u.hostname or "") not in ("localhost", "127.0.0.1"):
+            if not port or not ((u.hostname or "") in ("localhost", "127.0.0.1") or (u.hostname or "").endswith(".localhost")):
                 return {"proxy": str(url), "root": ""}
             target = "http://127.0.0.1:%d" % port
             with self._srv_lock:
@@ -2848,6 +2853,23 @@ class Api:
             _log("recent_previews failed: " + repr(exc))
             return []
 
+    def site_from_url(self, url) -> dict:
+        """An address of Atlas's own site server (http://127.0.0.1:PORT/page.html) back to its site, so a page opened by
+        a model gets the same tools (name, Code, Annotate) as one opened from the Preview list."""
+        try:
+            u = urllib.parse.urlparse(str(url))
+            with self._srv_lock:   # only look up the folder here: _serve_site takes this lock itself
+                folder = next((f for f, srv in self._servers.items() if not str(f).startswith("dev:") and srv.server_address[1] == u.port), None)
+            if not folder:
+                return {"found": False}
+            p = Path(folder) / (urllib.parse.unquote(u.path.lstrip("/")) or "index.html")
+            if p.is_dir():
+                p = p / "index.html"
+            return dict(self._serve_site(str(p)), found=True) if p.is_file() else {"found": False}
+        except Exception as exc:
+            _log("site_from_url failed: " + repr(exc))
+            return {"found": False}
+
     def open_site(self, path) -> dict:
         """Serve one of the sites above for the preview."""
         try:
@@ -2911,7 +2933,7 @@ class Api:
             import requests
             u = str(url)
             host = urllib.parse.urlparse(u).hostname or ""
-            if host in ("127.0.0.1", "localhost"):
+            if host in ("127.0.0.1", "localhost") or host.endswith(".localhost"):
                 return {"embeddable": True}
             r = requests.get(u, stream=True, timeout=6, allow_redirects=True, headers={"User-Agent": BROWSER_UA})
             try:
