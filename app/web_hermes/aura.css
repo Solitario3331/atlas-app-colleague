@@ -2279,3 +2279,168 @@ body.cloud-only #pills, body.cloud-only #pillHint { display: none !important; }
 #pvNotes button:disabled { opacity: .4; cursor: default; }
 #pvNotes #pnSend { background: #ff9d2e; color: #201300; }
 #pvNotes #pnSend:hover:not(:disabled) { background: #ffb04f; color: #201300; }
+
+/* ---------- preview: Code view ---------- */
+.ps-view { display: inline-flex; padding: 2px; margin-left: 8px; border: 1px solid var(--line2); border-radius: 999px; background: transparent; }
+.ps-view button { height: 24px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: var(--dim); font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; }
+.ps-view button:hover { color: var(--hi); }
+.ps-view button[aria-pressed="true"] { background: var(--hover); color: var(--hi); box-shadow: inset 0 0 0 1px var(--line3); }
+#pvCode { position: absolute; inset: 0; z-index: 25; display: flex; flex-direction: column; background: var(--pv-bg, var(--side)); }
+#pvCode[hidden] { display: none; }
+.pc-bar { display: flex; align-items: center; gap: 8px; height: 42px; padding: 0 10px; flex: none; border-bottom: 1px solid var(--line); }
+.pc-bar select { max-width: 55%; height: 30px; padding: 0 8px; border: 1px solid var(--line2); border-radius: var(--r2); background: var(--hover); color: var(--hi); font: inherit; font-size: 12.5px; }
+.pc-bar select:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+.pc-state { font-size: 12px; color: var(--dim); }
+#pvCode.dirty .pc-state { color: #ff9d2e; }
+.pc-bar button { height: 30px; padding: 0 14px; border: 1px solid var(--line2); border-radius: var(--r2); background: transparent; color: var(--text); font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; }
+.pc-bar button:hover { background: var(--hover); color: var(--hi); }
+.pc-bar #pcSave { border-color: transparent; background: var(--acc); color: #fff; }
+.pc-bar #pcSave:hover { filter: brightness(1.1); }
+.pc-edit { position: relative; flex: 1; min-height: 0; display: flex; background: #0f1117; }
+#pcGut { flex: none; margin: 0; padding: 12px 8px 12px 12px; min-width: 44px; overflow: hidden; text-align: right; font: 12.5px/1.6 'Cascadia Code','Cascadia Mono',Consolas,monospace; color: #5a6070; user-select: none; border-right: 1px solid #1d212c; }
+#pcText { flex: 1; min-width: 0; margin: 0; padding: 12px 14px; border: 0; outline: 0; resize: none; overflow: auto; white-space: pre; tab-size: 2; background: transparent; color: #e6e8ee; font: 12.5px/1.6 'Cascadia Code','Cascadia Mono',Consolas,monospace; caret-color: #4d5bff; }
+#pcText::selection { background: #2e3550; }
+#preview.code-view .pv-pages { display: none; }
+
+/* ---------- model picker v4: first view = Atlas + favorites + providers, press a provider to see its models ---------- */
+.mode-filters { display: none; }
+.mode-back { display: flex; align-items: center; gap: 6px; width: 100%; height: 34px; margin-top: 6px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--dim); font: inherit; font-size: 12.5px; cursor: pointer; text-align: left; }
+.mode-back[hidden] { display: none; }
+.mode-back:hover { background: var(--hover); color: var(--hi); }
+.mode-back svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.mode-back b { margin-left: auto; color: var(--hi); font-weight: 600; }
+#modeMenu .mode-prov { min-height: 44px; gap: 12px; }
+.mp-ic { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: var(--hover); color: var(--hi); font-size: 12px; font-weight: 700; }
+#modeMenu .mode-prov .mi-main { flex: 1; min-width: 0; }
+#modeMenu .mode-prov b { font-size: 13.5px; font-weight: 500; color: var(--hi); }
+.mp-n { flex: none; font-style: normal; font-size: 11.5px; color: var(--dim); font-variant-numeric: tabular-nums; }
+#modeMenu .mode-prov .mp-go { flex: none; width: 14px; height: 14px; fill: none; stroke: var(--dim); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; visibility: visible; }
+#modeMenu .mode-prov:hover .mp-go { stroke: var(--hi); }
+#modeMenu .mode-prov > .mp-ic { flex: none; width: 28px; }
+#modeMenu .mode-prov > .mp-n { flex: none; }
+
+/* ---------- browser start page: recent previews ---------- */
+#pvStart .ns-wrap { max-width: 520px; }
+.ns-prev { margin-top: 26px; }
+.ns-prev[hidden] { display: none; }
+.ns-ph { display: flex; align-items: center; justify-content: space-between; margin: 0 4px 8px; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); }
+#pvStart .ns-ph button { height: 24px; margin: 0; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--dim); font-size: 12px; letter-spacing: 0; text-transform: none; }
+#pvStart .ns-ph button:hover { background: var(--hover); color: var(--hi); }
+.ns-ph button[hidden] { display: none; }
+.ns-prows { display: grid; gap: 2px; }
+#pvStart .ns-prow { display: flex; align-items: center; gap: 12px; width: 100%; height: auto; min-height: 50px; margin: 0; padding: 7px 10px; border: 0; border-radius: 12px; background: transparent; text-align: left; color: var(--text); }
+#pvStart .ns-prow:hover { background: var(--hover); }
+.ns-prow i { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: var(--hover); }
+.ns-prow i svg { width: 17px; height: 17px; fill: none; stroke: var(--dim); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.ns-prow:hover i svg { stroke: var(--acc); }
+.ns-prow .pr-t { display: grid; flex: 1; min-width: 0; line-height: 1.3; }
+.ns-prow b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; color: var(--hi); }
+.ns-prow small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--dim); }
+.pr-st { flex: none; font-style: normal; font-size: 11px; color: var(--dim); }
+.pr-st::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--dim); vertical-align: 1px; }
+.pr-st.on { color: #4ade80; }
+.pr-st.on::before { background: #4ade80; }
+#pvStart { overflow-y: auto; align-items: flex-start; }
+#pvStart .ns-wrap { margin: auto; padding-top: 8vh; }
+
+/* local apps (dev servers) get the same Edit / Comment / Code tools as sites, but not Publish / Auto / page tabs */
+#preview.is-app #psPick, #preview.is-app #psNote { display: inline-flex; }
+#preview.is-app .ps-view { display: inline-flex; }
+
+/* ---------- model picker v5: Provider and Filter buttons right next to the search box ---------- */
+.mode-back, .mode-prov { display: none !important; }
+.mode-toprow { display: flex; align-items: center; gap: 6px; }
+.mode-toprow .mode-search { flex: 1; min-width: 0; width: auto; }
+.mode-ctlwrap { position: relative; flex: none; }
+.mode-ctl { display: inline-flex; align-items: center; gap: 5px; height: 36px; padding: 0 9px 0 12px; border: 1px solid var(--line2); border-radius: 10px; background: transparent; color: var(--dim); font: inherit; font-size: 12.5px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+.mode-ctl:hover, .mode-ctl[aria-expanded="true"] { color: var(--hi); background: var(--hover); }
+.mode-ctl.on { color: var(--hi); border-color: var(--acc); background: color-mix(in srgb, var(--acc) 12%, transparent); }
+.mode-ctl svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: .75; }
+.mode-pop { position: absolute; top: calc(100% + 6px); right: 0; z-index: 5; min-width: 168px; max-height: 280px; overflow-y: auto; padding: 4px; border: 1px solid var(--line3); border-radius: 12px; background: var(--overlay); box-shadow: var(--shadow); }
+.mode-pop[hidden] { display: none; }
+.mode-opt { display: flex; align-items: center; justify-content: space-between; gap: 14px; width: 100%; height: 34px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; white-space: nowrap; }
+.mode-opt:hover { background: var(--hover); color: var(--hi); }
+.mode-opt.sel { color: var(--hi); font-weight: 600; }
+.mode-opt.sel::after { content: "\2713"; color: var(--acc); }
+.mode-opt i { margin-left: auto; font-style: normal; font-size: 11.5px; color: var(--dim); }
+.mode-opt.sel i { margin-left: 0; }
+#modeMenu { width: 440px; }
+
+/* ---------- real tabs in the workspace pane ---------- */
+#preview .pv-tabs { display: flex; align-items: flex-end; gap: 2px; padding: 6px 8px 0; height: 40px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+#preview .pv-tabs::-webkit-scrollbar { display: none; }
+.pv-tabbtn { flex: 0 1 168px; min-width: 96px; max-width: 200px; height: 33px; padding: 0 6px 0 11px; gap: 7px; border-radius: 9px 9px 0 0; box-shadow: none; cursor: pointer; user-select: none; }
+.pv-tabbtn svg { flex: none; }
+.pv-tabbtn .pt-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.pv-tabbtn.on { background: var(--pv-bg, var(--side)); box-shadow: inset 0 2px 0 var(--acc); color: var(--hi); }
+.pv-x { flex: none; display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--dim); cursor: pointer; opacity: .7; }
+.pv-x svg { width: 12px; height: 12px; display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.pv-tabbtn:hover .pv-x, .pv-tabbtn.on .pv-x { opacity: 1; }
+.pv-x:hover { background: var(--active); color: var(--hi); }
+.pv-newtab { flex: none; display: grid; place-items: center; width: 30px; height: 28px; margin: 0 0 3px 2px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--dim); cursor: pointer; }
+.pv-newtab svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; }
+.pv-newtab:hover { background: var(--hover); color: var(--hi); }
+/* only the browser shows the address bar, site tools and page tabs (this was the "terminal at the bottom" bug) */
+#preview:not([data-tab="browser"]):not(:not([data-tab])) .pv-bar,
+#preview:not([data-tab="browser"]):not(:not([data-tab])) .pv-body,
+#preview:not([data-tab="browser"]):not(:not([data-tab])) .pv-site,
+#preview:not([data-tab="browser"]):not(:not([data-tab])) .pv-pages { display: none !important; }
+.pt-hosts { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.pt-hosts .pt-host { flex: 1; }
+.pt-hosts .pt-host[hidden] { display: none; }
+
+/* the new-tab page: search, three tiles, recent previews */
+#pvChoose { align-items: stretch; justify-content: flex-start; overflow-y: auto; }
+#pvChoose .pc-wrap { max-width: 520px; margin: 0 auto; padding: clamp(24px, 9vh, 72px) 24px 32px; }
+#pvChoose .ns-search { height: 48px; }
+.pc-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 14px; }
+.pc-opt { grid-template-columns: 1fr; justify-items: center; row-gap: 8px; min-height: 0; padding: 14px 8px 12px; text-align: center; }
+.pc-opt i { grid-row: auto; }
+.pc-opt b { align-self: auto; font-size: 13px; }
+#pvChoose h2 { display: none; }
+#pvChoose .ns-prev { margin-top: 24px; }
+
+/* preview rows now live on the Preview page (#pvChoose) */
+#pvChoose .ns-ph button { height: 24px; margin: 0; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--dim); font-size: 12px; letter-spacing: 0; text-transform: none; }
+#pvChoose .ns-ph button:hover { background: var(--hover); color: var(--hi); }
+#pvChoose .ns-prow { display: flex; align-items: center; gap: 12px; width: 100%; height: auto; min-height: 50px; margin: 0; padding: 7px 10px; border: 0; border-radius: 12px; background: transparent; text-align: left; color: var(--text); }
+#pvChoose .ns-prow:hover { background: var(--hover); }
+#pvPlusMenu { display: block; min-width: 176px; padding: 4px; }
+#pvPlusMenu .mode-opt { justify-content: flex-start; gap: 10px; }
+#pvPlusMenu .mode-opt svg { flex: none; width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; color: var(--dim); }
+#pvPlusMenu .mode-opt:hover svg, #pvPlusMenu .mode-opt:focus-visible svg { color: var(--acc); }
+#pvPlusMenu .mode-opt:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; background: var(--hover); }
+
+@media (min-width: 861px) { #preview.open { position: relative; } }
+
+/* tabs can be dragged to a new place */
+.pv-tabbtn.dragging { opacity: .45; }
+.pv-tabbtn.drop-before { box-shadow: inset 3px 0 0 var(--acc); }
+.pv-tabbtn.drop-after { box-shadow: inset -3px 0 0 var(--acc); }
+#psNote span { display: inline; }
+#pvNewTab[aria-expanded="true"] { color: var(--hi); background: var(--hover); }
+
+/* Overview page: tiles to open things + the open tabs; Preview page: search + recent previews */
+#pvChoose .ns-search { display: none; }
+.pc-grid { grid-template-columns: repeat(2, 1fr); margin-top: 0; }
+.ov-h { margin: 0 0 12px 4px; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); }
+#pvChoose .pc-wrap, #pvPrevPage .pc-wrap { max-width: 520px; margin: 0 auto; padding: clamp(24px, 9vh, 72px) 24px 32px; }
+#pvPrevPage { align-items: stretch; justify-content: flex-start; overflow-y: auto; }
+#pvPrevPage .ns-search { height: 48px; }
+#pvPrevPage .ns-prow, #pvChoose .ns-prow { display: flex; align-items: center; gap: 12px; width: 100%; height: auto; min-height: 50px; margin: 0; padding: 7px 10px; border: 0; border-radius: 12px; background: transparent; text-align: left; color: var(--text); }
+#pvPrevPage .ns-prow:hover { background: var(--hover); }
+#pvPrevPage .ns-ph button { height: 24px; margin: 0; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--dim); font-size: 12px; letter-spacing: 0; text-transform: none; }
+#pvPrevPage .ns-ph button:hover { background: var(--hover); color: var(--hi); }
+#pvPrevPage .ns-prev { margin-top: 24px; }
+
+.ov-first { margin: 0 0 22px; }
+#pvChoose .ns-prev .ns-ph { margin-top: 0; }
+#pvChoose .ns-prow { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 50px; padding: 7px 10px; border: 0; border-radius: 12px; background: transparent; text-align: left; color: var(--text); }
+#pvChoose .ns-prow:hover { background: var(--hover); }
+#pvChoose .ns-prow i { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: var(--hover); }
+#pvChoose .ns-prow i svg { width: 17px; height: 17px; fill: none; stroke: var(--dim); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+#pvChoose .ns-prow:hover i svg { stroke: var(--acc); }
+#pvChoose .ns-prow .pr-t { display: grid; flex: 1; min-width: 0; line-height: 1.3; }
+#pvChoose .ns-prow b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; color: var(--hi); }
+#pvChoose .ns-prow small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--dim); }
+#pvChoose .ns-prev { margin-top: 24px; }

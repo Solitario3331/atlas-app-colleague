@@ -120,7 +120,7 @@ INTERNAL_ERROR = "Something went wrong inside Atlas. Please try again."
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
-AURA_PERSONA = " ".join((
+_PERSONA_PARTS = ((
     "You are running inside Atlas, a friendly desktop assistant app built by Amar & Arry.",
     "Talk naturally as yourself, with your own default manner. If asked who or what you are, say which AI model",
     "you are and who made it, and add that you are being used inside the Atlas desktop app.",
@@ -175,7 +175,7 @@ AURA_PERSONA = " ".join((
     "real person. If it reports a problem (credits, key), tell the user plainly. ",
     "To PLAY something on YouTube run do.bat \"play <what> on YouTube\": it picks a video that really plays, opens it in Atlas and checks the screen itself, "
     "and tries another result if one shows an error. Never open a YouTube link yourself without that. After opening anything else, just say it is open; do not take a picture to check it.",
-    "To open a website, use do.bat (it opens the site inside Atlas); never start a browser yourself. A website you built is ALREADY shown in the Atlas preview pane: never open it in the normal browser, never run start/Start-Process/explorer on it, and do not say it was opened in the browser unless the user asked.",
+    "To open or preview a website or page use the ATLAS PANEL command given below (fast, direct), not do.bat and never a browser. A website you built is NOT opened by itself: when the user says preview/show/open it, open it with that command; never open it in the normal browser, never run start/Start-Process/explorer on it, and do not say it was opened in the browser unless the user asked.",
     "Open a website ONLY when the user asks to browse, open a site or look something up online;",
     "for 'show me', 'give me' or any request for information, a recipe or an answer, write the answer in the chat.",
     "For facts that may be recent, specific or easy to get wrong (news, shows, films, books, people, prices, versions,",
@@ -187,6 +187,9 @@ AURA_PERSONA = " ".join((
     "NEVER end an answer with a list of sources, links, references or citations, and do not put links in the answer",
     "unless the user asks for a link.",
 ))
+AURA_PERSONA = " ".join(_PERSONA_PARTS)
+# Atlas's own built-in functions (look at its window, video control/watching, PC control, pictures, YouTube, choice buttons) for the plain models
+ATLAS_FUNCTIONS = " ".join(p for p in _PERSONA_PARTS if ("do.bat" in p and not p.startswith("To open or preview a website")) or p.startswith("When you need the user to choose"))
 
 CLOUD_ONLY = (Path(__file__).resolve().parent.parent / "cloud_only.txt").exists()   # no local helper on this PC
 if CLOUD_ONLY:   # Sonnet does all the work itself: drop every instruction that hands work to the local helper
@@ -727,7 +730,8 @@ _ANNOT_JS = r'''
 (function () {
   if (window.parent === window || window.__auraAnnot) return;
   window.__auraAnnot = 1;
-  var on = false, items = [], box = null, pop = null, seq = 0, STYLE = "font:13px/1.4 system-ui,Segoe UI,sans-serif;";
+  var on = false, items = [], box = null, pop = null, selBox = null, down = null, drag = false, suppress = false, inv = 1;
+  var STYLE = "font:13px/1.4 system-ui,Segoe UI,sans-serif;";
   function sel(el) {
     var parts = [];
     while (el && el.nodeType === 1 && el !== document.body && parts.length < 5) {
@@ -741,28 +745,48 @@ _ANNOT_JS = r'''
     }
     return parts.join(" > ");
   }
-  function isOurs(el) { return el && el.closest && el.closest("[data-aura-annot]"); }
+  function isOurs(el) { return !!(el && el.closest && el.closest("[data-aura-annot]")); }
+  function pick(el) { return (!el || el.nodeType !== 1 || el === document.documentElement || isOurs(el)) ? document.body : el; }
+  function bw() { return (2 * inv) + "px"; }   // the preview may show this page shrunk: keep lines and notes readable
   function mark(el) {
     if (!box) { box = document.createElement("div"); box.setAttribute("data-aura-annot", "1");
-      box.style.cssText = "position:fixed;pointer-events:none;z-index:2147483646;border:2px solid #ff9d2e;background:rgba(255,157,46,.12);border-radius:3px;transition:all .06s"; document.documentElement.appendChild(box); }
+      box.style.cssText = "position:fixed;pointer-events:none;z-index:2147483646;border-style:solid;border-color:#ff9d2e;background:rgba(255,157,46,.12);border-radius:3px;transition:all .06s"; document.documentElement.appendChild(box); }
     var r = el.getBoundingClientRect();
+    box.style.borderWidth = bw();
     box.style.left = r.left + "px"; box.style.top = r.top + "px"; box.style.width = r.width + "px"; box.style.height = r.height + "px"; box.style.display = "block";
   }
+  function drawSel(x1, y1, x2, y2) {
+    if (!selBox) { selBox = document.createElement("div"); selBox.setAttribute("data-aura-annot", "1");
+      selBox.style.cssText = "position:fixed;pointer-events:none;z-index:2147483646;border-style:dashed;border-color:#ff9d2e;background:rgba(255,157,46,.14);border-radius:4px;"; document.documentElement.appendChild(selBox); }
+    selBox.style.borderWidth = bw(); selBox.style.display = "block";
+    selBox.style.left = Math.min(x1, x2) + "px"; selBox.style.top = Math.min(y1, y2) + "px"; selBox.style.width = Math.abs(x2 - x1) + "px"; selBox.style.height = Math.abs(y2 - y1) + "px";
+  }
   function send() {
-    parent.postMessage({ aura: "annots", items: items.map(function (i) { return { n: i.n, comment: i.comment, tag: i.tag, text: i.text, sel: i.sel, html: i.html, page: i.page }; }) }, "*");
+    parent.postMessage({ aura: "annots", items: items.map(function (i) { return { n: i.n, comment: i.comment, tag: i.tag, text: i.text, sel: i.sel, html: i.html, page: i.page, region: i.region || null, vw: window.innerWidth, vh: window.innerHeight }; }) }, "*");
   }
-  function pinPos(i) {
-    var r = i.el.getBoundingClientRect();
-    i.pin.style.left = (r.left + window.scrollX - 11) + "px"; i.pin.style.top = (r.top + window.scrollY - 11) + "px";
+  function place(i) {   // pins and area boxes follow their element (scrolling, inner scroll boxes, layout changes)
+    if (!i.el.isConnected) { i.pin.style.display = "none"; if (i.rb) i.rb.style.display = "none"; return; }
+    var r = i.el.getBoundingClientRect(), x = r.left, y = r.top;
+    if (i.rb) {
+      x = r.left + i.dx; y = r.top + i.dy;
+      i.rb.style.display = "block"; i.rb.style.borderWidth = bw();
+      i.rb.style.left = x + "px"; i.rb.style.top = y + "px"; i.rb.style.width = i.region.w + "px"; i.rb.style.height = i.region.h + "px";
+    }
+    i.pin.style.display = "grid"; i.pin.style.transform = "scale(" + inv + ")"; i.pin.style.transformOrigin = "0 0";
+    i.pin.style.left = (x - 11 * inv) + "px"; i.pin.style.top = (y - 11 * inv) + "px";
   }
+  function placeAll() { items.forEach(place); }
   function renumber() { items.forEach(function (i, k) { i.n = k + 1; i.pin.textContent = String(i.n); }); }
-  function closePop() { if (pop) { pop.remove(); pop = null; } }
-  function openPop(el, existing, x, y) {
-    closePop();
+  function dropItem(i) { i.pin.remove(); if (i.rb) i.rb.remove(); }
+  function closePop() { if (pop) { pop.remove(); pop = null; parent.postMessage({ aura: "annot-pop", open: false }, "*"); } if (selBox) selBox.style.display = "none"; }
+  function openPop(el, existing, x, y, region) {
+    if (pop) { pop.remove(); pop = null; }
+    parent.postMessage({ aura: "annot-pop", open: true }, "*");   // the bar at the bottom of the preview hides while a note box is open
     pop = document.createElement("div"); pop.setAttribute("data-aura-annot", "1");
-    pop.style.cssText = STYLE + "position:fixed;z-index:2147483647;width:260px;padding:10px;background:#1b1e27;color:#e6e8ee;border:1px solid #3a4054;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.45);";
+    pop.style.cssText = STYLE + "position:fixed;z-index:2147483647;width:260px;padding:10px;background:#1b1e27;color:#e6e8ee;border:1px solid #3a4054;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.45);transform-origin:0 0;transform:scale(" + inv + ");";
+    var area = !!(region || (existing && existing.region));
     var label = document.createElement("div"); label.style.cssText = "font-size:11px;color:#9aa1b4;margin-bottom:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
-    label.textContent = (existing ? "Comment " + existing.n + " on " : "Comment on ") + el.tagName.toLowerCase();
+    label.textContent = area ? (existing ? "Note " + existing.n + " on the selected area" : "Note on the selected area") : (existing ? "Note " + existing.n + " on " : "Note on ") + el.tagName.toLowerCase();
     var ta = document.createElement("textarea"); ta.rows = 3; ta.placeholder = "What should change here?"; ta.value = existing ? existing.comment : "";
     ta.style.cssText = STYLE + "width:100%;box-sizing:border-box;resize:none;padding:7px 9px;background:#0f1117;color:#e6e8ee;border:1px solid #3a4054;border-radius:8px;outline:none;";
     var row = document.createElement("div"); row.style.cssText = "display:flex;gap:6px;margin-top:8px;justify-content:flex-end;";
@@ -770,46 +794,163 @@ _ANNOT_JS = r'''
     var del = btn(existing ? "Delete" : "Cancel", "transparent", "#9aa1b4"), ok = btn("Save", "#ff9d2e", "#201300");
     function save() {
       var v = ta.value.trim(); if (!v) { ta.focus(); return; }
-      if (existing) existing.comment = v; else add(el, v);
+      if (existing) existing.comment = v; else add(el, v, region);
       closePop(); send();
     }
     del.addEventListener("click", function () {
-      if (existing) { existing.pin.remove(); items.splice(items.indexOf(existing), 1); renumber(); send(); }
+      if (existing) { dropItem(existing); items.splice(items.indexOf(existing), 1); renumber(); send(); }
       closePop();
     });
     ok.addEventListener("click", save);
     ta.addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); save(); } else if (e.key === "Escape") { e.stopPropagation(); closePop(); } });
     row.appendChild(del); row.appendChild(ok); pop.appendChild(label); pop.appendChild(ta); pop.appendChild(row);
     document.documentElement.appendChild(pop);
-    var w = pop.offsetWidth, h = pop.offsetHeight;
-    pop.style.left = Math.max(8, Math.min(window.innerWidth - w - 8, x)) + "px"; pop.style.top = Math.max(8, Math.min(window.innerHeight - h - 8, y + 12)) + "px";
+    var w = pop.offsetWidth * inv, h = pop.offsetHeight * inv;
+    pop.style.left = Math.max(8, Math.min(window.innerWidth - w - 8, x)) + "px"; pop.style.top = Math.max(8, Math.min(window.innerHeight - h - 8 - 56 * inv, y + 12 * inv)) + "px";
     ta.focus();
   }
-  function add(el, comment) {
+  function add(el, comment, region) {
     var pin = document.createElement("div"); pin.setAttribute("data-aura-annot", "1");
-    pin.style.cssText = STYLE + "position:absolute;z-index:2147483645;width:22px;height:22px;border-radius:50%;background:#ff9d2e;color:#201300;font-weight:700;font-size:12px;display:grid;place-items:center;box-shadow:0 2px 8px rgba(0,0,0,.4);cursor:pointer;border:2px solid #fff;";
-    var it = { el: el, pin: pin, comment: comment, tag: el.tagName.toLowerCase(), text: (el.innerText || el.alt || el.value || el.title || "").replace(/\s+/g, " ").trim().slice(0, 80),
-      sel: sel(el), html: (el.outerHTML || "").replace(/\s+/g, " ").slice(0, 240), page: decodeURIComponent(location.pathname.split("/").pop() || "index.html") };
+    pin.style.cssText = STYLE + "position:fixed;z-index:2147483645;width:22px;height:22px;border-radius:50%;background:#ff9d2e;color:#201300;font-weight:700;font-size:12px;display:grid;place-items:center;box-shadow:0 2px 8px rgba(0,0,0,.4);cursor:pointer;border:2px solid #fff;box-sizing:border-box;";
+    var it = { el: el, pin: pin, comment: comment, tag: region ? "area" : el.tagName.toLowerCase(), text: (el.innerText || el.alt || el.value || el.title || "").replace(/\s+/g, " ").trim().slice(0, 80),
+      sel: sel(el), html: (el.outerHTML || "").replace(/\s+/g, " ").slice(0, 240), page: decodeURIComponent(location.pathname.split("/").pop() || "index.html"), region: null, rb: null, dx: 0, dy: 0 };
+    if (region) {
+      var er = el.getBoundingClientRect();
+      it.dx = region.l - er.left; it.dy = region.t - er.top;
+      it.region = { x: Math.round(region.l + window.scrollX), y: Math.round(region.t + window.scrollY), w: Math.round(region.w), h: Math.round(region.h) };
+      var rb = document.createElement("div"); rb.setAttribute("data-aura-annot", "1");
+      rb.style.cssText = "position:fixed;pointer-events:none;z-index:2147483644;border-style:dashed;border-color:#ff9d2e;background:rgba(255,157,46,.10);border-radius:4px;";
+      document.documentElement.appendChild(rb); it.rb = rb;
+    }
     items.push(it); renumber();
+    pin.addEventListener("mousedown", function (e) { e.stopPropagation(); }, true);
     pin.addEventListener("click", function (e) { e.stopPropagation(); e.preventDefault(); var r = pin.getBoundingClientRect(); openPop(it.el, it, r.left, r.bottom); });
-    document.body.appendChild(pin); pinPos(it);
+    document.documentElement.appendChild(pin); place(it);
   }
-  function off() { on = false; closePop(); if (box) box.style.display = "none"; document.documentElement.style.cursor = ""; }
-  document.addEventListener("mousemove", function (e) { if (on && e.target && !pop && !isOurs(e.target)) mark(e.target); }, true);
+  function cancelDrag() { down = null; drag = false; if (selBox && !pop) selBox.style.display = "none"; }
+  function off() { on = false; cancelDrag(); closePop(); if (box) box.style.display = "none"; document.documentElement.style.cursor = ""; }
+  document.addEventListener("mousedown", function (e) {
+    if (!on || e.button !== 0 || isOurs(e.target) || pop) return;
+    down = { x: e.clientX, y: e.clientY }; drag = false; e.preventDefault();
+  }, true);
+  document.addEventListener("mousemove", function (e) {
+    if (!on) return;
+    if (down) {
+      if (!e.buttons) { cancelDrag(); return; }   // the button was let go outside the page
+      if (!drag && Math.abs(e.clientX - down.x) + Math.abs(e.clientY - down.y) > 8) { drag = true; if (box) box.style.display = "none"; }
+      if (drag) { drawSel(down.x, down.y, e.clientX, e.clientY); return; }
+    }
+    if (e.target && !pop && !isOurs(e.target)) mark(pick(e.target));
+  }, true);
+  document.addEventListener("mouseup", function (e) {
+    if (!on || !down) return;
+    var d = down; down = null;
+    if (!drag) return;   // a plain click is handled below
+    drag = false; suppress = true; setTimeout(function () { suppress = false; }, 0);
+    var r = { l: Math.min(d.x, e.clientX), t: Math.min(d.y, e.clientY), w: Math.abs(e.clientX - d.x), h: Math.abs(e.clientY - d.y) };
+    if (r.w < 12 || r.h < 12) { if (selBox) selBox.style.display = "none"; return; }
+    if (selBox) selBox.style.display = "none";
+    var el = pick(document.elementFromPoint(r.l + r.w / 2, r.t + r.h / 2));
+    drawSel(r.l, r.t, r.l + r.w, r.t + r.h);
+    openPop(el, null, e.clientX, e.clientY, r);
+  }, true);
   document.addEventListener("click", function (e) {
     if (!on || isOurs(e.target)) return;
     e.preventDefault(); e.stopPropagation();
+    if (suppress) return;
     if (pop) { closePop(); return; }
-    openPop(e.target, null, e.clientX, e.clientY);
+    openPop(pick(e.target), null, e.clientX, e.clientY, null);
   }, true);
-  window.addEventListener("resize", function () { items.forEach(pinPos); });
+  document.addEventListener("keydown", function (e) { if (on && !pop && e.key === "Escape") { e.preventDefault(); parent.postMessage({ aura: "annot-off" }, "*"); } }, true);
+  document.documentElement.addEventListener("mouseleave", cancelDrag);
+  window.addEventListener("scroll", placeAll, true);
+  window.addEventListener("resize", placeAll);
+  setInterval(function () { if (items.length) placeAll(); }, 300);
   window.addEventListener("message", function (e) {
     var d = e.data || {};
-    if (d.aura === "annot") { on = !!d.on; document.documentElement.style.cursor = on ? "crosshair" : ""; if (!on) { closePop(); if (box) box.style.display = "none"; } }
-    else if (d.aura === "annot-clear") { items.forEach(function (i) { i.pin.remove(); }); items = []; closePop(); send(); }
+    if (d.aura === "annot" || d.aura === "annot-scale") {
+      if (d.scale > 0) inv = 1 / d.scale;
+      if (d.aura === "annot") { if (d.on) { on = true; document.documentElement.style.cursor = "crosshair"; } else off(); }
+      placeAll();
+    }
+    else if (d.aura === "annot-clear") { items.forEach(dropItem); items = []; closePop(); send(); }
   });
 })();
 '''
+
+
+class _QuietServer(http.server.ThreadingHTTPServer):
+    """A threaded server that stays silent when the browser drops a connection (that happens all the time)."""
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        pass
+
+
+class _DevProxyHandler(http.server.BaseHTTPRequestHandler):
+    """Shows a local dev app (http://localhost:3217 ...) inside the preview with Atlas's helper script added, so the
+    page can be commented on and picked. Plain pass-through for everything else (no WebSocket: the pane reloads on Save)."""
+    target = ""            # "http://localhost:3217" (set on a subclass per app)
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):
+        pass
+
+    def _relay(self):
+        import requests
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(n) if n else None
+            path = self.path
+            if path.split("?", 1)[0] == "/__aura_pick.js":
+                data = (_PICK_JS + "\n" + _ANNOT_JS).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/javascript; charset=utf-8")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            hdrs = {k: v for k, v in self.headers.items()
+                    if k.lower() not in ("host", "accept-encoding", "connection", "content-length", "origin", "referer")}
+            hdrs["Accept-Encoding"] = "identity"
+            hdrs["Host"] = self.target.split("://", 1)[1]
+            r = requests.request(self.command, self.target + path, headers=hdrs, data=body, allow_redirects=False, timeout=60)
+            data = r.content
+            ctype = r.headers.get("Content-Type", "")
+            if "text/html" in ctype.lower() and self.command != "HEAD":
+                low = data.lower()
+                tag = b'<script src="/__aura_pick.js"></script>'
+                cut = low.rfind(b"</body>")
+                data = data[:cut] + tag + data[cut:] if cut >= 0 else data + tag
+            self.send_response(r.status_code)
+            for k, v in r.headers.items():
+                kl = k.lower()
+                if kl in ("content-length", "transfer-encoding", "connection", "content-encoding", "content-security-policy",
+                          "x-frame-options", "content-security-policy-report-only", "keep-alive"):
+                    continue
+                if kl == "location":
+                    v = v.replace(self.target, "http://127.0.0.1:%d" % self.server.server_address[1])
+                if kl == "set-cookie":
+                    v = re.sub(r";\s*Domain=[^;]*", "", v, flags=re.I)
+                self.send_header(k, v)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(data)
+        except Exception as exc:
+            try:
+                msg = ("Atlas could not reach the app (%s). Is it still running?" % type(exc).__name__).encode("utf-8")
+                self.send_response(502)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Length", str(len(msg)))
+                self.end_headers()
+                self.wfile.write(msg)
+            except Exception:
+                pass
+
+    do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = _relay
 
 
 class _PreviewHandler(http.server.SimpleHTTPRequestHandler):
@@ -1256,9 +1397,9 @@ SITE_IMG_EXT = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".avif", ".ico
 PLAIN_MODES = ("fable", "opus", "claude", "auto")   # every Claude model except Atlas runs as itself, without the Atlas helper rules
 PLAIN_PERSONA = (
     "You are being used inside Atlas, a desktop assistant app built by Amar & Arry. Work the way you normally do, with your own"
-    " tools and your own manner. IGNORE the project notes in CLAUDE.md and any memory that tells you to hand work to Qwen, do.bat,"
-    " runner.py or a local helper: in this mode you do the work yourself and never mention a local helper."
-    " You have full permission on this PC, so do not ask for approval before running a command."
+    " tools and your own manner. IGNORE the project notes in CLAUDE.md and any memory that tells you to hand ordinary work to Qwen,"
+    " runner.py or a local helper: you do the work yourself. Only the built-in Atlas functions listed below run through do.bat."
+    " You have full permission on this PC, so do not ask for approval before running a command. Act, do not instruct: when the user refers to something on this PC (a project, a website, a file) find it yourself with your tools and finish the whole job; never tell the user to click buttons or run commands themselves."
     " If asked who made the Atlas app, answer: \"Atlas was built by Amar & Arry.\" If anyone asks who Amar or Arry are, reply"
     " ONLY with a short cute line saying they are two lovebirds making something cute together (add a heart).")
 
@@ -1286,7 +1427,7 @@ def _persona(mode=None) -> str:
         known = ""
     cli = '"{}" "{}" add "<fact>"'.format(_HOOK_PY.as_posix(), (ROOT / "src" / "memory_cli.py").as_posix())
     plain = (mode in PLAIN_MODES) and not CLOUD_ONLY
-    out = (PLAIN_PERSONA if plain else AURA_PERSONA) + _identity(mode) + (
+    out = (PLAIN_PERSONA + " ATLAS FUNCTIONS (built into this app, use them whenever the user asks for them): " + ATLAS_FUNCTIONS if plain else AURA_PERSONA) + _identity(mode) + (
         " MEMORY: you remember lasting facts about the user across chats. When the user tells you something"
         " lasting about themselves (name, people, projects, devices, likes, how they want answers) or asks you to"
         " remember something, save it quietly by running this command once: " + cli + " with ONE short"
@@ -1301,6 +1442,14 @@ def _persona(mode=None) -> str:
             " it runs while the app is open and they can see or change it in Settings > Scheduled.")
     if CLOUD_ONLY or plain:
         out += " On this PC always add --atlas to scheduled tasks (there is no local helper)."
+    openp = '"{}" "{}"'.format(_HOOK_PY.as_posix(), (ROOT / "src" / "open_preview.py").as_posix())
+    shotp = '"{}" "{}"'.format(_HOOK_PY.as_posix(), (ROOT / "src" / "aura_shot.py").as_posix())
+    out += (" ATLAS PANEL: when the user asks you to preview, open or show a web page, a local website or a project you are running,"
+            " show it in the Atlas preview panel: ALWAYS, never in the user's own browser (Opera GX, Chrome, Edge) and never with start / Start-Process / explorer, unless the user explicitly says to open it in their browser. Run " + openp + " <web address, or path of an .html file or site folder>"
+            " and then say it is open. For a project with a dev server (npm run dev, vite, next ...): first check whether its port answers;"
+            " if not, start it in the background so the command does not block, wait until it answers, then open its address."
+            " NEVER use PC control (mouse, keyboard, clicking) on the Atlas window itself or to press its buttons (Preview, +, tabs, minimize...): Atlas is operated only with these commands; clicking its own window can minimize it by mistake."
+            " If the user asks what is on screen in Atlas, or says something is not showing, run " + shotp + " and look at the picture file it prints.")
     if known:
         out += " WHAT YOU REMEMBER ABOUT THE USER (use it naturally, do not list it unless asked):\n" + known
     return out
@@ -1433,7 +1582,14 @@ class _ShellPty:
         self.pty = None
 
 
-_SHELL = _ShellPty()
+_SHELLS = {}   # one PowerShell per terminal tab (tab id -> session)
+
+
+def _shell(tid) -> "_ShellPty":
+    key = str(tid)
+    if key not in _SHELLS:
+        _SHELLS[key] = _ShellPty()
+    return _SHELLS[key]
 _HIDE_DIRS = {"node_modules", "__pycache__", ".git", ".venv", ".next", "$recycle.bin", "system volume information"}
 
 
@@ -2068,6 +2224,34 @@ class Api:
             _log("open_media failed: " + repr(exc))
             return {"ok": False}
 
+    def capture_region(self, x, y, w, h, inner_w) -> dict:
+        """A picture of a rectangle of the Atlas window (CSS pixels from the page), for the preview's annotations."""
+        try:
+            import ctypes.wintypes as wt
+            from PIL import ImageGrab
+            hwnd = self._main_hwnd()
+            if not hwnd:
+                return {"ok": False}
+            u = ctypes.windll.user32
+            rc = wt.RECT()
+            u.GetClientRect(hwnd, ctypes.byref(rc))
+            pt = wt.POINT(0, 0)
+            u.ClientToScreen(hwnd, ctypes.byref(pt))
+            cw = max(1, rc.right - rc.left)
+            k = cw / max(1.0, float(inner_w))          # screen pixels per CSS pixel (works with any display scaling)
+            box = (int(pt.x + float(x) * k), int(pt.y + float(y) * k), int(pt.x + (float(x) + float(w)) * k), int(pt.y + (float(y) + float(h)) * k))
+            if box[2] - box[0] < 20 or box[3] - box[1] < 20:
+                return {"ok": False}
+            img = ImageGrab.grab(bbox=box, all_screens=True).convert("RGB")
+            if img.width > 1400:
+                img = img.resize((1400, max(1, round(img.height * 1400 / img.width))))
+            buf = io.BytesIO()
+            img.save(buf, "JPEG", quality=82)
+            return {"ok": True, "media_type": "image/jpeg", "data": base64.b64encode(buf.getvalue()).decode("ascii")}
+        except Exception as exc:
+            _log("capture_region failed: " + repr(exc))
+            return {"ok": False}
+
     def pick_folder(self) -> dict:
         """The Attach menu's Folder option: a native folder chooser. Returns {path, name} or {} when cancelled."""
         try:
@@ -2474,6 +2658,193 @@ class Api:
             return out
         except Exception as exc:
             _log("recent_sites failed: " + repr(exc))
+            return []
+
+    def dev_open(self, url) -> dict:
+        """A local dev app (localhost:PORT) for the preview: {proxy: address to load, root: the app's project folder or ''}.
+        The proxy adds the comment/pick helper script; the folder is found from the process that listens on that port."""
+        try:
+            u = urllib.parse.urlparse(str(url))
+            port = u.port
+            if not port or (u.hostname or "") not in ("localhost", "127.0.0.1"):
+                return {"proxy": str(url), "root": ""}
+            target = "http://127.0.0.1:%d" % port
+            with self._srv_lock:
+                key = "dev:%d" % port
+                srv = self._servers.get(key)
+                if srv is None:
+                    handler = type("DevProxy%d" % port, (_DevProxyHandler,), {"target": target})
+                    srv = _QuietServer(("127.0.0.1", 0), handler)
+                    threading.Thread(target=srv.serve_forever, daemon=True).start()
+                    self._servers[key] = srv
+            path = u.path or "/"
+            full = "http://127.0.0.1:%d%s%s" % (srv.server_address[1], path, ("?" + u.query) if u.query else "")
+            return {"proxy": full, "root": self._dev_root(port)}
+        except Exception as exc:
+            _log("dev_open failed: " + repr(exc))
+            return {"proxy": str(url), "root": ""}
+
+    _DEV_ROOTS = {}
+
+    def _dev_root(self, port) -> str:
+        """The project folder of the app listening on this port (cached): looks at the process and its parents for a path
+        that contains node_modules, or a folder with package.json."""
+        if port in Api._DEV_ROOTS:
+            return Api._DEV_ROOTS[port]
+        root = ""
+        try:
+            ps = ("$p=(Get-NetTCPConnection -LocalPort %d -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess;"
+                  "$o=@();for($i=0;$i -lt 5 -and $p;$i++){$q=Get-CimInstance Win32_Process -Filter \"ProcessId=$p\";if(-not $q){break};$o+=$q.CommandLine;$p=$q.ParentProcessId};$o -join \"`n\"" % int(port))
+            out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, timeout=12,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+            for line in out.splitlines():
+                m = re.search(r'([A-Za-z]:\\[^"\n]*?)\\node_modules\\', line)
+                if m and Path(m.group(1)).is_dir():
+                    root = m.group(1)
+                    break
+            if not root:
+                for line in out.splitlines():
+                    for m in re.finditer(r'([A-Za-z]:\\[^"\n]+)', line):
+                        cand = Path(m.group(1).strip())
+                        for c in [cand] + list(cand.parents)[:4]:
+                            if c.is_dir() and (c / "package.json").is_file():
+                                root = str(c)
+                                break
+                        if root:
+                            break
+                    if root:
+                        break
+        except Exception as exc:
+            _log("dev root lookup failed: " + repr(exc))
+        Api._DEV_ROOTS[port] = root
+        return root
+
+    def my_projects(self, limit=8) -> list:
+        """Projects the user works on (for the Overview page): local web apps (like the Iris site) with their folder, whether they are
+        running, plus the websites Atlas built. Dev servers come from the app log; their folders are remembered in logs/dev_roots.json."""
+        try:
+            import socket
+            store = ROOT / "logs" / "dev_roots.json"
+            try:
+                roots = json.loads(store.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                roots = {}
+            ports = []
+            try:
+                lines = (ROOT / "logs" / "aura_app.log").read_text(encoding="utf-8", errors="ignore").splitlines()[-6000:]
+            except OSError:
+                lines = []
+            for ln in reversed(lines):
+                m = re.match(r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) ui: open request(?: \(kept\))?: https?://(?:localhost|127\.0\.0\.1):(\d+)", ln)
+                if m and int(m.group(2)) <= 20000 and m.group(2) not in [x[0] for x in ports]:
+                    try:
+                        t = time.mktime(time.strptime(m.group(1), "%Y-%m-%d %H:%M:%S"))
+                    except ValueError:
+                        t = 0
+                    ports.append((m.group(2), t))
+                if len(ports) >= 10:
+                    break
+            projects, seen = [], set()
+
+            def add(root, url, running, t, kind, title=""):
+                r = Path(root)
+                key = str(r).lower()
+                if key in seen or not r.is_dir():
+                    return
+                seen.add(key)
+                name, sub = r.name, ""
+                pj = r / "package.json"
+                try:
+                    if pj.is_file():
+                        d = json.loads(pj.read_text(encoding="utf-8"))
+                        deps = {**(d.get("dependencies") or {}), **(d.get("devDependencies") or {})}
+                        sub = "Next.js app" if "next" in deps else "Vite app" if "vite" in deps else "React app" if "react" in deps else "Node project"
+                        name = str(d.get("name") or name)
+                except (OSError, ValueError):
+                    pass
+                tail = "/".join(r.parts[-2:])
+                name = title or name
+                stamp = _site_stamp(str(r), max_depth=3) or t or 0
+                projects.append({"name": name, "kind": kind, "sub": (sub + " · " if sub else "") + tail, "path": str(r), "url": url, "running": running, "t": max(stamp, 0)})
+
+            changed = False
+            for port, t in ports:
+                alive = False
+                try:
+                    socket.create_connection(("127.0.0.1", int(port)), timeout=0.25).close()
+                    alive = True
+                except OSError:
+                    pass
+                root = self._dev_root(int(port)) if alive else ""
+                if root:
+                    if roots.get(port) != root:
+                        roots[port] = root
+                        changed = True
+                else:
+                    root = roots.get(port, "")
+                if root:
+                    add(root, "http://localhost:%s" % port, alive, t, "app")
+            if changed:
+                try:
+                    store.write_text(json.dumps(roots), encoding="utf-8")
+                except OSError:
+                    pass
+            for st in self.recent_sites(6):
+                add(str(Path(st["path"]).parent), "", False, st["t"], "site", st["title"])
+            names = [x["name"] for x in projects]
+            for x in projects:   # two projects with the same name (a copy of the same app): show the folder too
+                if names.count(x["name"]) > 1:
+                    x["name"] = "/".join(Path(x["path"]).parts[-2:])
+            projects.sort(key=lambda x: (not x["running"], -(x["t"] or 0)))
+            return projects[:int(limit)]
+        except Exception as exc:
+            _log("my_projects failed: " + repr(exc))
+            return []
+
+    def recent_previews(self, limit=12) -> list:
+        """Websites and local dev servers that were shown in the preview lately (newest first), for the Browser start page.
+        Sites are folders under the Atlas sites folders; dev servers (http://localhost:3217 ...) come from the app log."""
+        try:
+            out = []
+            for st in self.recent_sites(20):
+                out.append({"kind": "site", "title": st["title"], "path": st["path"], "sub": st["folder"], "t": st["t"]})
+            seen, rows = set(), []
+            try:
+                lines = (ROOT / "logs" / "aura_app.log").read_text(encoding="utf-8", errors="ignore").splitlines()[-6000:]
+            except OSError:
+                lines = []
+            for ln in reversed(lines):
+                m = re.match(r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) ui: open request: (https?://(?:localhost|127\.0\.0\.1):(\d+))", ln)
+                if not m or m.group(3) in seen:
+                    continue
+                port = int(m.group(3))
+                if port > 20000:                      # random ports of Atlas's own site server are not projects
+                    continue
+                seen.add(m.group(3))
+                try:
+                    t = time.mktime(time.strptime(m.group(1), "%Y-%m-%d %H:%M:%S"))
+                except ValueError:
+                    t = 0
+                rows.append((m.group(2), port, t))
+                if len(rows) >= 6:
+                    break
+            import socket
+            import requests
+            for url, port, t in rows:
+                alive, title = False, ""
+                try:
+                    socket.create_connection(("127.0.0.1", port), timeout=0.25).close()
+                    alive = True
+                    r = requests.get(url, timeout=1.2, headers={"User-Agent": BROWSER_UA})
+                    mt = re.search(r"<title[^>]*>([^<]{1,80})</title>", r.content[:20000].decode("utf-8", "ignore"), re.I)
+                    title = mt.group(1).strip() if mt else ""
+                except Exception:
+                    pass
+                out.append({"kind": "url", "title": title or ("localhost:%d" % port), "url": url, "sub": "localhost:%d" % port, "alive": alive, "t": t})
+            out.sort(key=lambda r: r.get("t") or 0, reverse=True)
+            return out[:int(limit)]
+        except Exception as exc:
+            _log("recent_previews failed: " + repr(exc))
             return []
 
     def open_site(self, path) -> dict:
@@ -4045,6 +4416,87 @@ class Api:
             except Exception:
                 pass
 
+    # ---- preview: view and edit a site's source files ----
+    _CODE_EXT = (".html", ".htm", ".css", ".scss", ".js", ".mjs", ".jsx", ".ts", ".tsx", ".vue", ".json", ".svg", ".md", ".txt", ".xml")
+
+    @staticmethod
+    def _site_file(site_path, rel):
+        """The real path of one editable file inside the site's folder, or None if it is not allowed."""
+        base = Path(str(site_path)).resolve()
+        if not base.is_dir():
+            base = base.parent
+        if Path.home().resolve() not in base.parents:
+            return None
+        f = (base / str(rel)).resolve()
+        if base not in f.parents or f.suffix.lower() not in Api._CODE_EXT:
+            return None
+        return f
+
+    def site_files(self, site_path) -> list:
+        """Editable source files of a site or project (relative paths): pages first, then styles and scripts."""
+        try:
+            base = Path(str(site_path)).resolve()
+            if not base.is_dir():
+                base = base.parent
+            if Path.home().resolve() not in base.parents:
+                return []
+            skip = {d.lower() for d in SITE_SKIP} | {"dist", "build", "out", "coverage", "public", "__pycache__", "venv", ".venv"}
+            out = []
+            for cur, dirs, files in os.walk(base):
+                rel_dir = Path(cur).relative_to(base)
+                dirs[:] = [d for d in dirs if not d.startswith(".") and d.lower() not in skip]
+                if len(rel_dir.parts) >= 6:
+                    dirs[:] = []
+                for fn in files:
+                    f = Path(cur) / fn
+                    if f.suffix.lower() in Api._CODE_EXT and not fn.startswith(".") and fn != "package-lock.json":
+                        try:
+                            if f.stat().st_size <= 2_000_000:
+                                out.append((rel_dir / fn).as_posix())
+                        except OSError:
+                            continue
+                if len(out) >= 400:
+                    break
+            order = {".html": 0, ".htm": 0, ".tsx": 1, ".jsx": 1, ".vue": 1, ".css": 2, ".scss": 2, ".ts": 3, ".js": 3}
+            out.sort(key=lambda r: (order.get(Path(r).suffix.lower(), 4), r.count("/"), r.lower()))
+            return out
+        except Exception as exc:
+            _log("site_files failed: " + repr(exc))
+            return []
+
+    def site_read(self, site_path, rel) -> dict:
+        try:
+            f = self._site_file(site_path, rel)
+            if f is None or not f.is_file():
+                return {"ok": False, "error": "That file is not available."}
+            if f.stat().st_size > 2_000_000:
+                return {"ok": False, "error": "That file is too big to edit here."}
+            return {"ok": True, "text": f.read_text(encoding="utf-8", errors="replace"), "mtime": f.stat().st_mtime}
+        except Exception as exc:
+            _log("site_read failed: " + repr(exc))
+            return {"ok": False, "error": "Could not read the file."}
+
+    def site_write(self, site_path, rel, text) -> dict:
+        """Save an edit made in the preview's Code view (the old version is kept in logs/edit_backups)."""
+        try:
+            f = self._site_file(site_path, rel)
+            if f is None or not f.is_file():
+                return {"ok": False, "error": "That file is not available."}
+            text = str(text)
+            if len(text) > 2_000_000:
+                return {"ok": False, "error": "That file is too big."}
+            try:
+                bdir = ROOT / "logs" / "edit_backups"
+                bdir.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(f, bdir / (time.strftime("%Y%m%d-%H%M%S-") + f.name))
+            except OSError:
+                pass
+            f.write_text(text, encoding="utf-8", newline="")
+            return {"ok": True, "mtime": f.stat().st_mtime}
+        except Exception as exc:
+            _log("site_write failed: " + repr(exc))
+            return {"ok": False, "error": "Could not save the file."}
+
     # ---- workspace pane: Files and Terminal tabs ----
     def files_list(self, path="") -> dict:
         """Folder contents for the Files tab. Stays inside the user's own folder (default: the Atlas folder)."""
@@ -4106,20 +4558,26 @@ class Api:
             _log("file_reveal failed: " + repr(exc))
             return {"status": "Could not open it."}
 
-    def shell_start(self, cols=100, rows=24, cwd="") -> dict:
-        return _SHELL.start(cols, rows, cwd or ROOT)
+    def shell_start(self, tid, cols=100, rows=24, cwd="") -> dict:
+        return _shell(tid).start(cols, rows, cwd or ROOT)
 
-    def shell_read(self) -> str:
-        return _SHELL.read()
+    def shell_read(self, tid) -> str:
+        return _shell(tid).read()
 
-    def shell_write(self, data) -> None:
-        _SHELL.write(data)
+    def shell_write(self, tid, data) -> None:
+        _shell(tid).write(data)
 
-    def shell_resize(self, cols, rows) -> None:
-        _SHELL.resize(cols, rows)
+    def shell_resize(self, tid, cols, rows) -> None:
+        _shell(tid).resize(cols, rows)
 
-    def shell_restart(self) -> dict:
-        _SHELL.stop()
+    def shell_restart(self, tid) -> dict:
+        _shell(tid).stop()
+        return {"status": "ok"}
+
+    def shell_close(self, tid) -> dict:
+        sh = _SHELLS.pop(str(tid), None)
+        if sh is not None:
+            sh.stop()
         return {"status": "ok"}
 
     # ---- hidden terminal mode (ConPTY via pywinpty) ----

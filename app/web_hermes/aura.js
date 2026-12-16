@@ -1457,7 +1457,8 @@
     { n: "pin", d: "Pin this chat to the top (or unpin it)" },
     { n: "templates", al: ["prompts", "template"], d: "Your saved prompts: use, add or delete them" },
     { n: "save", a: "<name>", d: "Save your last message as a reusable prompt", args: true },
-    { n: "preview", d: "Open or close the preview" },
+    { n: "preview", d: "Open a Preview tab" },
+    { n: "overview", d: "Open or close the overview panel" },
     { n: "settings", d: "Open settings" },
     { n: "stop", d: "Stop what Atlas is doing" },
     { n: "help", d: "Show all commands" }
@@ -1577,7 +1578,8 @@
       if (!arg) { toast("Type a name after /save, like: /save blog-post"); return; }
       tplSave(arg, cleanSent(rawOf(b)));
     },
-    preview: function () { $("paneToggle").click(); },
+    preview: function () { openPaneTab("preview"); },
+    overview: function () { $("paneToggle").click(); },
     settings: function () { openSettings(); },
     stop: function () { if (stopFn) stopFn(); else toast("Nothing is running."); },
     help: function () { helpCard(); }
@@ -2674,7 +2676,7 @@
   frame.addEventListener("load", function () { if (frame.getAttribute("src") !== "about:blank") setLoading(false); });
 
   function loadInFrame(u) {
-    if (window.pvSetTab && pane.dataset.tab && pane.dataset.tab !== "browser") window.pvSetTab("browser");
+    ensureBrowserTab();
     ovHide();
     $("pvBlocked").hidden = true; $("pvStart").hidden = true; frame.hidden = false;
     setLoading(true);
@@ -2789,16 +2791,33 @@
     } catch (e) { /* keep the original address */ }
     return u;
   }
+  var lastDevLog = "", devRoot = "";
+  function isDevUrl(u) { var m = /^https?:\/\/(?:localhost|127\.0\.0\.1):(\d+)/i.exec(u || ""); return !!m && +m[1] <= 20000; }   // a project's dev server (Atlas's own site servers use high random ports)
+  function showingApp() { return !showingSite() && isDevUrl(curUrl); }
+  function hasProject() { return showingSite() || showingApp(); }
+  function projectBase() { return showingSite() ? (lastSite && lastSite.path) : devRoot; }
+  function projectLabel() { var b = projectBase(); return b ? (showingSite() ? String(b).replace(/[\\/][^\\/]*$/, "") : b) : (showingApp() ? curUrl : "the site"); }
   function navigate(u, push) {
-    if (window.pvSetTab && pane.dataset.tab && pane.dataset.tab !== "browser") window.pvSetTab("browser");
+    ensureBrowserTab();
     u = unwrapBing(u);
     if (window.noteVisit) window.noteVisit(u);
+    var dm = /^(https?:\/\/(?:localhost|127\.0\.0\.1):(\d+))/i.exec(u);
+    if (dm && +dm[2] <= 20000 && dm[1] !== lastDevLog) { lastDevLog = dm[1]; uiLog("open request: " + dm[1]); }   // remembered for "Recent previews"
     var seq = ++navSeq;
     setPaneOpen(true); curUrl = u; syncSiteBar();
     if (push !== false) { hist = hist.slice(0, hpos + 1); hist.push(u); hpos = hist.length - 1; }
     updNav();
     $("pvAddr").value = cleanUrl(u);
     var target = embedUrl(u);
+    if (isLocalUrl(u) && api && api.dev_open && isDevUrl(u)) {   // a local app (Next.js, Vite ...): shown through Atlas's helper proxy so it can be commented on
+      devRoot = "";
+      api.dev_open(target).then(function (r) {
+        if (seq !== navSeq) return;
+        devRoot = (r && r.root) || ""; syncSiteBar();
+        loadInFrame((r && r.proxy) || target);
+      }).catch(function () { if (seq === navSeq) loadInFrame(target); });
+      return;
+    }
     if (isLocalUrl(u) || !api) { loadInFrame(target); return; }
     setLoading(true);
     api.frame_check(target).then(function (r) {
@@ -2815,6 +2834,7 @@
   var settleTimer = null;
   var noticeVer = "";
   function showSite(r, force) {
+    if (force || paneOpen()) ensureBrowserTab();
     if (!force && lastSite && lastSite.path === r.path && siteVer(lastSite) === siteVer(r) && paneOpen()) return;
     if (!force && r.settled === false && api) { // files are still being written: wait until they stop, then show
       clearTimeout(settleTimer);
@@ -2829,7 +2849,7 @@
     if (currentId && api && r.path) api.remember_site(currentId, r.path).catch(noop);
     if (!force && !paneOpen()) {   // never pop the pane open by itself: just say it is ready (once per change)
       var ver = r.path + "|" + siteVer(r);
-      if (ver !== noticeVer) { noticeVer = ver; toast("A website is ready. Open the preview panel to see it."); }
+      if (ver !== noticeVer) { noticeVer = ver; toast("A website is ready. Open the overview panel to see it."); }
       return;
     }
     var target = same && sitePage && sitePage.toLowerCase() !== String(r.name || "").toLowerCase() ? r.url.replace(/[^\/]*$/, "") + encPath(sitePage) : r.url;
@@ -2855,9 +2875,9 @@
   }
   function siteBase() { return lastSite ? String(lastSite.url).replace(/[^\/]*$/, "") : ""; }
   function showingSite() { return lastSite && curUrl.indexOf(siteBase()) === 0; }
-  function openBrowser() {   // opening the panel never loads anything by itself: it asks what to open
+  function openBrowser() {   // opening the panel never loads anything by itself: an empty new tab asks what to open
     setPaneOpen(true);
-    if (window.pvSetTab) window.pvSetTab("choose");
+    if (window.paintTabs && !tabs.length) newTab("new");
   }
   function closeBrowser() { navSeq++; ovHide(); setLoading(false); setPaneOpen(false); }
 
@@ -2875,6 +2895,7 @@
   var DESK_W = 1280; // Desktop view: the page is laid out this wide, then shrunk to fit a narrow pane
   var lastDs = "";
   function fitDevice() {
+    if (window.__annotScale) { clearTimeout(window.__asT); window.__asT = setTimeout(window.__annotScale, 90); }
     var d = DEV_SIZE[pane.dataset.dev], box = pane.querySelector(".pv-body");
     if (box && box.clientWidth) {
       var ds = d ? 1 : Math.max(0.3, Math.min(1, box.clientWidth / DESK_W)), dsTxt = ds.toFixed(4);
@@ -2912,10 +2933,10 @@
   }
   function buildSiteBar() {
     var bar = document.createElement("div"); bar.className = "pv-site"; bar.setAttribute("role", "toolbar"); bar.setAttribute("aria-label", "Preview tools");
-    var html = '<span class="ps-kick">PREVIEW</span><span class="ps-name" id="psName"></span><span class="ps-fill"></span><div class="ps-dev" role="group" aria-label="Screen size">';
+    var html = '<span class="ps-kick">PREVIEW</span><span class="ps-name" id="psName"></span><div class="ps-view" role="group" aria-label="View"><button type="button" id="psViewPrev" aria-pressed="true">Preview</button><button type="button" id="psViewCode" aria-pressed="false">Code</button></div><span class="ps-fill"></span><div class="ps-dev" role="group" aria-label="Screen size">';
     DEVS.forEach(function (d) { html += '<button type="button" data-dev="' + d[0] + '" title="' + d[1] + ' size" aria-label="' + d[1] + ' size" aria-pressed="false">' + d[2] + '</button>'; });
-    html += '</div><span class="ps-zoom" id="psZoom" aria-hidden="true"></span><button type="button" class="ps-rot" id="psRot" title="Rotate the device" aria-label="Rotate the device" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v4.5h-4.5"/></svg></button><button type="button" class="ps-auto ps-tool" id="psPick" title="Click a part of the site, then say what to change" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10z"/><path d="M13.5 7.5l3 3"/></svg><span>Edit</span></button>' +
-      '<button type="button" class="ps-auto ps-tool" id="psNote" title="Leave comments on parts of the page, then send them all to Atlas" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><span>Comment</span></button>' +
+    html += '</div><span class="ps-zoom" id="psZoom" aria-hidden="true"></span><button type="button" class="ps-rot" id="psRot" title="Rotate the device" aria-label="Rotate the device" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v4.5h-4.5"/></svg></button>' +
+      '<button type="button" class="ps-auto ps-tool" id="psNote" title="Annotate: click parts of the page and leave notes, then send them to Atlas with a screenshot" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><span>Annotate</span></button>' +
       '<button type="button" class="ps-auto ps-tool" id="psPub" title="Put this site online (you confirm by pressing Enter)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 2.5 14.4 0 17M12 3.5c-2.5 2.6-2.5 14.4 0 17"/></svg><span>Publish</span></button>' +
       '<button type="button" class="ps-auto" id="psAuto" title="Reload by itself when the site changes"><i aria-hidden="true"></i><span>Auto</span></button>';
     bar.innerHTML = html;
@@ -2950,53 +2971,138 @@
       toast(autoReload ? "Preview reloads by itself when the site changes." : "Auto reload is off.");
     });
     paintAuto(); lastDs = ""; setDevice("desktop");
-    var pick = bar.querySelector("#psPick"), picking = false;
+    var pick = bar.querySelector("#psPick") || document.createElement("button"), picking = false;   // the old Edit button is gone: Annotate does its job
     function setPick(onNow) {
       picking = onNow; pick.setAttribute("aria-pressed", onNow ? "true" : "false");
       try { frame.contentWindow.postMessage({ aura: "pick", on: onNow }, "*"); } catch (x) { /* ignore */ }
     }
     pick.addEventListener("click", function () {
-      if (!showingSite()) { toast("Open one of your sites in the preview first."); return; }
+      if (!hasProject()) { toast("Open one of your sites or apps in the preview first."); return; }
       setPick(!picking);
       if (picking) toast("Click the part of the site you want to change (Esc to cancel).");
     });
+    /* ---- Code view: read and edit the site's source, Save reloads the preview ---- */
+    var vPrev = bar.querySelector("#psViewPrev"), vCode = bar.querySelector("#psViewCode"), codeRel = "", codeDirty = false;
+    var cv = document.createElement("div"); cv.id = "pvCode"; cv.hidden = true;
+    cv.innerHTML = '<div class="pc-bar"><select id="pcFile" aria-label="File"></select><span class="pc-state" id="pcState"></span><span class="ps-fill"></span><button type="button" id="pcRevert">Revert</button><button type="button" id="pcSave">Save</button></div>' +
+      '<div class="pc-edit"><pre id="pcGut" aria-hidden="true"></pre><textarea id="pcText" spellcheck="false" wrap="off" aria-label="Source code"></textarea></div>';
+    pane.querySelector(".pv-body").appendChild(cv);
+    var pcText = cv.querySelector("#pcText"), pcGut = cv.querySelector("#pcGut"), pcState = cv.querySelector("#pcState"), pcFile = cv.querySelector("#pcFile");
+    function gutter() {
+      var n = pcText.value.split("\n").length, a = [];
+      for (var i = 1; i <= n; i++) a.push(i);
+      pcGut.textContent = a.join("\n"); pcGut.scrollTop = pcText.scrollTop;
+    }
+    function paintState(t) { pcState.textContent = t || (codeDirty ? "Unsaved changes" : ""); cv.classList.toggle("dirty", codeDirty); }
+    function loadFile(rel) {
+      if (!api || !projectBase()) return;
+      api.site_read(projectBase(), rel).then(function (r) {
+        if (!r || !r.ok) { toast((r && r.error) || "Could not open that file."); return; }
+        codeRel = rel; pcText.value = r.text; codeDirty = false; gutter(); paintState(""); pcText.scrollTop = 0;
+      }).catch(noop);
+    }
+    function setView(code) {
+      if (code && !hasProject()) { toast("Open one of your sites or apps in the preview first."); return; }
+      if (code && !projectBase()) { toast("Atlas could not find this app's folder, so it cannot show the code."); return; }
+      vPrev.setAttribute("aria-pressed", code ? "false" : "true"); vCode.setAttribute("aria-pressed", code ? "true" : "false");
+      cv.hidden = !code; pane.classList.toggle("code-view", code);
+      if (!code) return;
+      if (setNote && noting) setNote(false);
+      api.site_files(projectBase()).then(function (list) {
+        pcFile.innerHTML = "";
+        (list || []).forEach(function (f) { var o = document.createElement("option"); o.value = f; o.textContent = f; pcFile.appendChild(o); });
+        var want = showingSite() ? (sitePage && list.indexOf(sitePage) >= 0 ? sitePage : (list.indexOf(String(lastSite.name)) >= 0 ? String(lastSite.name) : (list[0] || ""))) : (list.indexOf("src/app/page.tsx") >= 0 ? "src/app/page.tsx" : (list[0] || ""));
+        if (!want) return;
+        if (codeDirty && codeRel && list.indexOf(codeRel) >= 0) { pcFile.value = codeRel; return; }   // keep unsaved edits
+        pcFile.value = want; loadFile(want);
+        setTimeout(function () { pcText.focus(); }, 50);
+      }).catch(noop);
+    }
+    function saveCode() {
+      if (!api || !projectBase() || !codeRel) return;
+      api.site_write(projectBase(), codeRel, pcText.value).then(function (r) {
+        if (!r || !r.ok) { toast((r && r.error) || "Could not save."); return; }
+        codeDirty = false; paintState("Saved");
+        setTimeout(function () { if (!codeDirty) paintState(""); }, 1800);
+        if (showingSite()) showSite(lastSite, true); else if (curUrl) navigate(curUrl, false);   // reload the preview behind the editor
+      }).catch(function () { toast("Could not save."); });
+    }
+    vPrev.addEventListener("click", function () { setView(false); });
+    vCode.addEventListener("click", function () { setView(true); });
+    pcFile.addEventListener("change", function () {
+      if (codeDirty && !window.confirm("You have unsaved changes in " + codeRel + ". Switch file and lose them?")) { pcFile.value = codeRel; return; }
+      loadFile(pcFile.value);
+    });
+    pcText.addEventListener("input", function () { codeDirty = true; paintState(""); gutter(); });
+    pcText.addEventListener("scroll", function () { pcGut.scrollTop = pcText.scrollTop; });
+    pcText.addEventListener("keydown", function (e) {
+      if ((e.ctrlKey || e.metaKey) && (e.key === "s" || e.key === "S")) { e.preventDefault(); saveCode(); return; }
+      if (e.key === "Tab" && !e.shiftKey) {
+        e.preventDefault(); var a = pcText.selectionStart, b = pcText.selectionEnd;
+        pcText.value = pcText.value.slice(0, a) + "  " + pcText.value.slice(b); pcText.selectionStart = pcText.selectionEnd = a + 2;
+        codeDirty = true; paintState(""); gutter();
+      }
+    });
+    cv.querySelector("#pcSave").addEventListener("click", saveCode);
+    cv.querySelector("#pcRevert").addEventListener("click", function () { if (codeRel) loadFile(codeRel); });
     var note = bar.querySelector("#psNote"), noting = false, notes = [];
     var tray = document.createElement("div"); tray.id = "pvNotes"; tray.hidden = true;
     tray.innerHTML = '<span class="pn-msg"></span><button type="button" id="pnClear">Clear</button><button type="button" id="pnSend">Send to Atlas</button>';
     pane.querySelector(".pv-body").appendChild(tray);
     function paintTray() {
       tray.hidden = !noting && !notes.length;
-      tray.querySelector(".pn-msg").textContent = notes.length ? notes.length + (notes.length === 1 ? " comment" : " comments") : "Click anything on the page to comment";
+      tray.querySelector(".pn-msg").textContent = notes.length ? notes.length + (notes.length === 1 ? " note" : " notes") : "Click or drag on the page to annotate";
       tray.querySelector("#pnSend").disabled = !notes.length; tray.querySelector("#pnClear").disabled = !notes.length;
+    }
+    function curScale() {   // how much the preview shrinks or enlarges the page (so notes stay readable)
+      var dv = pane.dataset.dev, v = (dv === "phone" || dv === "tablet") ? pane.style.getPropertyValue("--dev-s") : (pane.classList.contains("dsk-scaled") ? pane.style.getPropertyValue("--dsk-s") : "1");
+      var n = parseFloat(v); return n > 0 ? n : 1;
     }
     function setNote(onNow) {
       if (onNow && picking) setPick(false);
       noting = onNow; note.setAttribute("aria-pressed", onNow ? "true" : "false");
-      try { frame.contentWindow.postMessage({ aura: "annot", on: onNow }, "*"); } catch (x) { /* ignore */ }
+      try { frame.contentWindow.postMessage({ aura: "annot", on: onNow, scale: curScale() }, "*"); } catch (x) { /* ignore */ }
       paintTray();
     }
+    window.__annotScale = function () { if (noting || notes.length) { try { frame.contentWindow.postMessage({ aura: "annot-scale", scale: curScale() }, "*"); } catch (x) { /* ignore */ } } };
+    window.__annotReset = function () { notes = []; noting = false; note.setAttribute("aria-pressed", "false"); paintTray(); };
     note.addEventListener("click", function () {
-      if (!showingSite()) { toast("Open one of your sites in the preview first."); return; }
+      if (!hasProject()) { toast("Open one of your sites or apps in the preview first."); return; }
       setNote(!noting);
-      if (noting) toast("Click a part of the page to leave a comment. Use Send to Atlas when you are done.");
+      if (noting) toast("Click a part of the page, or drag to select your own area. Send to Atlas includes a screenshot.");
     });
     tray.querySelector("#pnClear").addEventListener("click", function () { try { frame.contentWindow.postMessage({ aura: "annot-clear" }, "*"); } catch (x) { /* ignore */ } notes = []; paintTray(); });
     tray.querySelector("#pnSend").addEventListener("click", function () {
       if (!notes.length) return;
-      var where = lastSite && lastSite.path ? String(lastSite.path).replace(/[\\/][^\\/]*$/, "") : "the site";
+      var where = projectLabel();
       var lines = notes.map(function (n) {
+        if (n.region) return n.n + ". A selected area " + n.region.w + "x" + n.region.h + " px (top-left at x=" + n.region.x + ", y=" + n.region.y + " on the page; the viewport is " + n.vw + "x" + n.vh + "), around " + (n.sel ? n.sel : "the page") + (n.text ? ' "' + n.text + '"' : "") + "\n   Change: " + n.comment;
         return n.n + ". " + n.tag + (n.text ? ' "' + n.text + '"' : "") + " (CSS: " + n.sel + ")\n   Change: " + n.comment;
       });
-      input.value = "Please fix these things in my website (" + where + ", page " + notes[0].page + "). Each comment points at one exact element on the page:\n\n" + lines.join("\n");
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-      try { frame.contentWindow.postMessage({ aura: "annot-clear" }, "*"); } catch (x) { /* ignore */ }
-      notes = []; setNote(false);
-      $("sendBtn").click();
+      var msg = "Please fix these things in my website (" + where + ", page " + notes[0].page + "). Each numbered note points at one exact element on the page (the numbered orange pins in the attached screenshot):\n\n" + lines.join("\n");
+      function finish() {
+        tray.style.visibility = "";
+        input.value = msg; input.dispatchEvent(new Event("input", { bubbles: true }));
+        try { frame.contentWindow.postMessage({ aura: "annot-clear" }, "*"); } catch (x) { /* ignore */ }
+        notes = []; setNote(false);
+        $("sendBtn").click();
+      }
+      var r = frame.getBoundingClientRect();
+      tray.style.visibility = "hidden";
+      setTimeout(function () {   // let the bar disappear, then take a picture of the page with its pins
+        if (!api || !api.capture_region) { finish(); return; }
+        api.capture_region(r.left, r.top, r.width, r.height, window.innerWidth).then(function (res) {
+          if (res && res.ok) { pics.push({ media_type: res.media_type, data: res.data }); renderThumbs(); }
+          finish();
+        }).catch(finish);
+      }, 140);
     });
     window.addEventListener("message", function (e) {
       var d = e.data || {};
       if (!frame || e.source !== frame.contentWindow) return;
       if (d.aura === "annots") { notes = d.items || []; paintTray(); return; }
+      if (d.aura === "annot-off") { setNote(false); return; }
+      if (d.aura === "annot-pop") { tray.style.visibility = d.open ? "hidden" : ""; return; }
       if (d.aura === "page") { notes = []; noting = false; note.setAttribute("aria-pressed", "false"); paintTray(); }
       if (d.aura === "pickoff") { setPick(false); return; }
       if (d.aura === "page") {
@@ -3008,7 +3114,7 @@
       if (d.aura === "drag") { dropOn(true); setTimeout(function () { if (dragDepth <= 0) endDrag(); }, 2500); return; }
       if (d.aura !== "picked") return;
       setPick(false);
-      var where = lastSite && lastSite.path ? String(lastSite.path).replace(/[\\/][^\\/]*$/, "") : "the site";
+      var where = projectLabel();
       var what = d.tag + (d.text ? ' "' + d.text + '"' : "");
       input.value = "In my website (" + where + ", page " + d.page + "), change the " + what + " (CSS: " + d.sel + "): ";
       input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -3088,6 +3194,7 @@
   }
   function syncSiteBar() {
     paintPages();
+    if (window.paintTabs) window.paintTabs();
     var on = !!showingSite(), local = !on && isLocalUrl(curUrl); // local = an app running on this PC
     pane.classList.toggle("is-site", on || local);
     pane.classList.toggle("is-app", local);
@@ -3134,7 +3241,38 @@
     var m = Math.max(0, Math.round((Date.now() / 1000 - t) / 60));
     return m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " d ago";
   }
+  var prevAll = [], prevShowAll = false;
+  function paintPreviews() {
+    var sec = $("ncPrevSec"), box = $("ncPrev"); if (!sec) return;
+    var q = ($("ncInput").value || "").trim().toLowerCase();
+    var list = prevAll.filter(function (p) { return !q || (p.title + " " + (p.sub || "") + " " + (p.url || p.path || "")).toLowerCase().indexOf(q) >= 0; });
+    var cap = q || prevShowAll ? 12 : 5, more = list.length > cap;
+    sec.hidden = !prevAll.length || (!!q && !list.length);
+    $("ncPrevT").textContent = q ? "Matching previews" : "Recent previews";
+    $("ncPrevMore").hidden = !more || !!q; $("ncPrevMore").textContent = prevShowAll ? "Show less" : "Show all";
+    box.innerHTML = "";
+    list.slice(0, cap).forEach(function (p) {
+      var b = document.createElement("button"); b.type = "button"; b.className = "ns-prow"; b.setAttribute("role", "listitem"); b.title = p.url || p.path || "";
+      var ic = document.createElement("i"); ic.className = p.kind === "url" ? "url" : "site"; ic.setAttribute("aria-hidden", "true");
+      ic.innerHTML = p.kind === "url" ? '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c3.2 3.4 3.2 13.6 0 17M12 3.5c-3.2 3.4-3.2 13.6 0 17"/></svg>' : '<svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M3.5 9h17"/></svg>';
+      var t = document.createElement("span"); t.className = "pr-t";
+      var n = document.createElement("b"); n.textContent = p.title; var d = document.createElement("small"); d.textContent = (p.sub || "") + (p.t ? " \u00b7 " + ago(p.t) : "");
+      t.appendChild(n); t.appendChild(d);
+      b.appendChild(ic); b.appendChild(t);
+      if (p.kind === "url") { var st = document.createElement("em"); st.className = "pr-st" + (p.alive ? " on" : ""); st.textContent = p.alive ? "running" : "stopped"; b.appendChild(st); }
+      b.addEventListener("click", function () {
+        if (p.kind === "url") { navigate(p.url, true); return; }
+        api.open_site(p.path).then(function (r) { if (r && r.found) showSite(r, true); else toast("That website is not available any more."); }).catch(noop);
+      });
+      box.appendChild(b);
+    });
+  }
+  function loadPreviews() {
+    if (!api || !api.recent_previews || !$("ncPrevSec")) return;
+    api.recent_previews(12).then(function (l) { prevAll = l || []; paintPreviews(); }).catch(noop);
+  }
   function loadStartSites() {
+    loadPreviews();
     var sec = $("nsSitesSec"), box = $("nsSites");
     if (sec && api && api.recent_sites) api.recent_sites(6).then(function (list) {
       box.innerHTML = ""; sec.hidden = !list || !list.length;
@@ -3180,6 +3318,9 @@
   window.noteVisit = noteVisit;
   (function initStart() {
     var f = $("nsForm"); if (!f) return;
+    $("ncInput").addEventListener("input", paintPreviews);
+    $("ncPrevMore").addEventListener("click", function () { prevShowAll = !prevShowAll; paintPreviews(); });
+    $("ncForm").addEventListener("submit", function (e) { e.preventDefault(); var v = $("ncInput").value.trim(); if (v) { $("ncInput").value = ""; paintPreviews(); goText(v); } });
     f.addEventListener("submit", function (e) { e.preventDefault(); var v = $("nsInput").value.trim(); if (v) { $("nsInput").value = ""; goText(v); } });
     Array.prototype.forEach.call(document.querySelectorAll(".ns-grp button"), function (b) {
       b.addEventListener("click", function () { goText(b.getAttribute("data-url")); });
@@ -3195,8 +3336,8 @@
     $("nsClear").addEventListener("click", function () { try { localStorage.removeItem(VISITED_KEY); } catch (e) {} paintRecent(); });
   })();
 
-  /* ---------- workspace tabs: Browser / Files / Terminal ---------- */
-  var pvTab = "browser", pfPath = "", pfParent = "", pterm = null, pfit = null, ptTimer = 0;
+  /* ---------- workspace tabs: several tabs, each a Browser, Files or Terminal (like a browser's tabs) ---------- */
+  var pfPath = "", pfParent = "", tabs = [], activeTab = null, tabSeq = 0, ptTimer = 0;
   function fmtSize(n) { return n < 1024 ? n + " B" : n < 1048576 ? Math.round(n / 1024) + " KB" : n < 1073741824 ? (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + " MB" : (n / 1073741824).toFixed(1) + " GB"; }
   var FILE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>';
   var DIR_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
@@ -3207,6 +3348,7 @@
     api.files_list(path || "").then(function (r) {
       if (!r) return;
       pfPath = r.path || ""; pfParent = r.parent || "";
+      if (activeTab && activeTab.kind === "files") activeTab.path = pfPath;
       $("pfPath").textContent = r.name || r.path; $("pfPath").title = r.path;
       $("pfUp").disabled = !pfParent;
       list.innerHTML = "";
@@ -3223,7 +3365,7 @@
           var full = joinPath(pfPath, e.name);
           if (e.dir) { loadFiles(full); return; }
           api.file_open(full).then(function (o) {
-            if (o && o.status === "show" && o.url) { pvSetTab("browser"); navigate(o.url, true); }
+            if (o && o.status === "show" && o.url) { openKind("browser"); navigate(o.url, true); }
             else if (o && o.status) toast(o.status);
           }).catch(noop);
         });
@@ -3233,57 +3375,225 @@
       list.scrollTop = 0;
     }).catch(function () { list.innerHTML = '<div class="pf-empty is-error">Could not open this folder.</div>'; });
   }
-  function startPaneTerm() {
+  var TAB_ICON = {
+    browser: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c3.2 3.4 3.2 13.6 0 17M12 3.5c-3.2 3.4-3.2 13.6 0 17"/></svg>',
+    files: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+    term: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6l6 6-6 6M12 18h8"/></svg>',
+    preview: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M3.5 9h17"/></svg>',
+    overview: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>',
+    "new": '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>'
+  };
+  function mkTab(kind) {
+    return { id: ++tabSeq, kind: kind, title: "", url: "", hist: [], hpos: -1, site: null, sitePage: "", devRoot: "", path: "", term: null, fit: null, host: null, started: false, n: 0 };
+  }
+  function blankBrowser() {
+    hist = []; hpos = -1; lastSite = null; sitePage = ""; devRoot = ""; curUrl = ""; navSeq++;
+    $("pvAddr").value = ""; setLoading(false); ovHide();
+    frame.hidden = true; try { frame.src = "about:blank"; } catch (x) { /* ignore */ }
+    $("pvBlocked").hidden = true; $("pvStart").hidden = false;
+    syncSiteBar(); updNav();
+  }
+  function saveBrowser(t) { t.url = curUrl; t.hist = hist; t.hpos = hpos; t.site = lastSite; t.sitePage = sitePage; t.devRoot = devRoot; }
+  function liveTitle(t) {
+    if (t.kind === "new") return "Overview";
+    if (t.kind === "preview") return "Preview";
+    if (t.kind === "files") return "Files";
+    if (t.kind === "term") return "Terminal" + (t.n > 1 ? " " + t.n : "");
+    var u = t === activeTab ? curUrl : t.url, site = t === activeTab ? lastSite : t.site;
+    if (!u) return "Browser";
+    if (site && u.indexOf(String(site.url).replace(/[^\/]*$/, "")) === 0) { var parts = String(site.path).split(/[\\\/]/); return parts.slice(-2, -1)[0] || "Preview"; }
+    return String(u).replace(/^https?:\/\//i, "").replace(/^www\./, "").split(/[\/?#]/)[0] || "Browser";
+  }
+  var dragTab = null;
+  function paintTabs() {
+    var el = $("pvTabs"); if (!el) return;
+    el.innerHTML = "";
+    tabs.forEach(function (t) {
+      t.title = liveTitle(t);
+      var d = document.createElement("div"); d.className = "pv-tabbtn" + (t === activeTab ? " on" : ""); d.setAttribute("role", "tab"); d.tabIndex = 0;
+      d.setAttribute("aria-selected", t === activeTab ? "true" : "false"); d.dataset.id = t.id; d.title = t.title;
+      d.innerHTML = TAB_ICON[t.kind === "new" ? "overview" : t.kind];
+      var sp = document.createElement("span"); sp.className = "pt-title"; sp.textContent = t.title; d.appendChild(sp);
+      var x = document.createElement("button"); x.type = "button"; x.className = "pv-x"; x.tabIndex = -1; x.setAttribute("aria-label", "Close tab"); x.title = "Close tab";
+      x.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>';
+      x.addEventListener("click", function (e) { e.stopPropagation(); closeTab(t); });
+      d.appendChild(x);
+      d.draggable = true;   // drag a tab left or right to move it
+      d.addEventListener("dragstart", function (e) { dragTab = t; try { e.dataTransfer.setData("text/plain", "tab"); e.dataTransfer.effectAllowed = "move"; } catch (x) { /* ignore */ } d.classList.add("dragging"); });
+      d.addEventListener("dragend", function () { dragTab = null; el.querySelectorAll(".dragging,.drop-before,.drop-after").forEach(function (n) { n.classList.remove("dragging", "drop-before", "drop-after"); }); });
+      d.addEventListener("dragover", function (e) {
+        if (!dragTab || dragTab === t) return;
+        e.preventDefault(); var rc = d.getBoundingClientRect(), before = e.clientX < rc.left + rc.width / 2;
+        d.classList.toggle("drop-before", before); d.classList.toggle("drop-after", !before);
+      });
+      d.addEventListener("dragleave", function () { d.classList.remove("drop-before", "drop-after"); });
+      d.addEventListener("drop", function (e) {
+        if (!dragTab || dragTab === t) return;
+        e.preventDefault(); var rc = d.getBoundingClientRect(), before = e.clientX < rc.left + rc.width / 2;
+        tabs.splice(tabs.indexOf(dragTab), 1);
+        var at = tabs.indexOf(t) + (before ? 0 : 1); tabs.splice(at, 0, dragTab); dragTab = null; paintTabs();
+      });
+      d.addEventListener("click", function () { if (t !== activeTab) activate(t); });
+      d.addEventListener("auxclick", function (e) { if (e.button === 1) { e.preventDefault(); closeTab(t); } });
+      d.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (t !== activeTab) activate(t); } });
+      el.appendChild(d);
+    });
+    if (activeTab && activeTab.kind === "new") paintOverview();
+    var on = el.querySelector(".pv-tabbtn.on"); if (on && on.scrollIntoView) { try { on.scrollIntoView({ block: "nearest", inline: "nearest" }); } catch (x) { /* ignore */ } }
+  }
+  var PLUS_ITEMS = [["new", "Overview", "overview"], ["preview", "Preview", "preview"], ["browser", "Browser", "browser"], ["term", "Terminal", "term"], ["files", "Files", "files"]];
+  function closePlus() { var m = $("pvPlusMenu"); if (m) m.remove(); var b = $("pvNewTab"); if (b) b.setAttribute("aria-expanded", "false"); }
+  function plusMenu(btn) {   // the + button: Preview, Browser, Terminal, Files
+    if ($("pvPlusMenu")) { closePlus(); return; }
+    var m = document.createElement("div"); m.id = "pvPlusMenu"; m.className = "mode-pop"; m.setAttribute("role", "menu");
+    PLUS_ITEMS.forEach(function (it) {
+      var b = document.createElement("button"); b.type = "button"; b.className = "mode-opt"; b.setAttribute("role", "menuitem");
+      b.innerHTML = TAB_ICON[it[2]] + "<span></span>"; b.querySelector("span").textContent = it[1];
+      b.addEventListener("click", function (e) { e.stopPropagation(); closePlus(); newTab(it[0]); });
+      m.appendChild(b);
+    });
+    var r = btn.getBoundingClientRect(), pr = pane.getBoundingClientRect();
+    m.style.position = "absolute"; m.style.top = (r.bottom - pr.top + 6) + "px"; m.style.left = Math.max(8, Math.min(r.left - pr.left, pr.width - 190)) + "px"; m.style.right = "auto"; m.style.zIndex = "90"; m.hidden = false;
+    pane.appendChild(m); btn.setAttribute("aria-expanded", "true");
+    var f = m.querySelector(".mode-opt"); if (f) f.focus();
+  }
+  $("pvNewTab").addEventListener("click", function (e) { e.stopPropagation(); plusMenu($("pvNewTab")); });
+  document.addEventListener("click", function (e) { var m = $("pvPlusMenu"); if (m && !m.contains(e.target)) closePlus(); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && $("pvPlusMenu")) { closePlus(); } });
+  function showPanels() {
+    var k = activeTab ? activeTab.kind : "new";
+    var ht = $("pvTitle"); if (ht) ht.textContent = k === "new" ? "Overview" : k === "preview" ? "Preview" : k === "files" ? "Files" : k === "term" ? "Terminal" : "Browser";
+    pane.dataset.tab = k === "new" ? "choose" : k;
+    $("pvFiles").hidden = k !== "files"; $("pvTerm").hidden = k !== "term"; $("pvChoose").hidden = k !== "new"; $("pvPrevPage").hidden = k !== "preview";
+  }
+  function openInPane(u) {   // show an address in its own Browser tab (a blank Preview page turns into it)
+    var ex = tabs.filter(function (t) { return t.kind === "browser" && (t === activeTab ? curUrl : t.url) === u; })[0];
+    setPaneOpen(true);
+    if (ex) { if (ex !== activeTab) activate(ex); navigate(u, false); return; }
+    if (activeTab && activeTab.kind === "preview") convertTab(activeTab, "browser"); else newTab("browser");
+    navigate(u, true);
+  }
+  function loadProjects() {
+    var sec = $("ovProjSec"), box = $("ovProj"); if (!sec || !api || !api.my_projects) return;
+    api.my_projects(8).then(function (list) {
+      box.innerHTML = ""; sec.hidden = !list || !list.length;
+      (list || []).forEach(function (p) {
+        var b = document.createElement("button"); b.type = "button"; b.className = "ns-prow"; b.setAttribute("role", "listitem"); b.title = p.path;
+        var ic = document.createElement("i"); ic.innerHTML = p.kind === "app" ? TAB_ICON.browser : TAB_ICON.preview;
+        var t = document.createElement("span"); t.className = "pr-t";
+        var n = document.createElement("b"); n.textContent = p.name; var d = document.createElement("small"); d.textContent = p.sub + (p.t ? " \u00b7 " + ago(p.t) : "");
+        t.appendChild(n); t.appendChild(d); b.appendChild(ic); b.appendChild(t);
+        if (p.kind === "app") { var st = document.createElement("em"); st.className = "pr-st" + (p.running ? " on" : ""); st.textContent = p.running ? "running" : "stopped"; b.appendChild(st); }
+        b.addEventListener("click", function () {
+          if (p.kind === "app" && p.running) { openInPane(p.url); return; }
+          if (p.kind === "app") {   // not running: ask Atlas to start it and show it
+            input.value = "Start my project " + p.name + " (" + p.path + ") with its dev server in the background and show it in the Atlas preview panel."; input.dispatchEvent(new Event("input", { bubbles: true })); $("sendBtn").click(); return;
+          }
+          api.open_site(p.path + "\\index.html").then(function (r) { if (r && r.found) { newTab("browser"); showSite(r, true); } else toast("That website is not available any more."); }).catch(noop);
+        });
+        box.appendChild(b);
+      });
+    }).catch(noop);
+  }
+  function paintOverview() {   // the Overview page: what you can open, and the tabs that are open
+    var sec = $("ovTabsSec"), box = $("ovTabs"); if (!sec) return;
+    box.innerHTML = "";
+    var others = tabs.filter(function (t) { return t.kind !== "new"; });
+    sec.hidden = !others.length;
+    others.forEach(function (t) {
+      var b = document.createElement("button"); b.type = "button"; b.className = "ns-prow"; b.setAttribute("role", "listitem");
+      var ic = document.createElement("i"); ic.innerHTML = TAB_ICON[t.kind]; var tt = document.createElement("span"); tt.className = "pr-t";
+      var n = document.createElement("b"); n.textContent = liveTitle(t); tt.appendChild(n);
+      b.appendChild(ic); b.appendChild(tt); b.addEventListener("click", function () { activate(t); }); box.appendChild(b);
+    });
+  }
+  function activate(t) {
+    if (activeTab && activeTab.kind === "browser" && activeTab !== t) saveBrowser(activeTab);
+    activeTab = t; showPanels();
+    if (window.__annotReset) window.__annotReset();   // pins live in the page, which reloads when a tab is shown again
+    if (t.kind === "browser") {
+      hist = t.hist; hpos = t.hpos; lastSite = t.site; sitePage = t.sitePage; devRoot = t.devRoot; curUrl = t.url;
+      if (!t.url) { blankBrowser(); if (pendingUrl) { var pu = pendingUrl; pendingUrl = ""; setTimeout(function () { navigate(pu); }, 0); } }
+      else if (t.site && t.url.indexOf(String(t.site.url).replace(/[^\/]*$/, "")) === 0) showSite(t.site, true);
+      else navigate(t.url, false);
+    } else if (t.kind === "files") { pfPath = t.path || ""; loadFiles(pfPath); }
+    else if (t.kind === "term") showTermTab(t);
+    else if (t.kind === "preview") { loadStartSites(); setTimeout(function () { var i = $("ncInput"); if (i) i.focus(); }, 40); }
+    else paintOverview();
+    if (t.kind !== "term" && ptTimer) { clearInterval(ptTimer); ptTimer = 0; }
+    paintTabs();
+  }
+  function newTab(kind) { var t = mkTab(kind || "new"); tabs.push(t); if (t.kind === "term") t.n = tabs.filter(function (x) { return x.kind === "term"; }).length; setPaneOpen(true); activate(t); return t; }
+  function convertTab(t, kind) {   // an empty "new tab" turns into a browser / files / terminal
+    t.kind = kind; if (kind === "term") t.n = tabs.filter(function (x) { return x.kind === "term"; }).length;
+    t.url = ""; t.hist = []; t.hpos = -1; t.site = null; t.sitePage = ""; t.devRoot = "";
+    activeTab = null; activate(t);
+  }
+  function openKind(kind, forceNew) {   // make sure a tab of this kind is showing
+    if (kind === "choose") kind = "new";
+    setPaneOpen(true);
+    if (activeTab && activeTab.kind === kind) return activeTab;
+    if (activeTab && activeTab.kind === "preview" && kind === "browser") { convertTab(activeTab, kind); return activeTab; }   // the empty Preview page turns into the page you open; Overview stays
+    if (!forceNew) { var ex = tabs.filter(function (x) { return x.kind === kind; })[0]; if (ex) { activate(ex); return ex; } }
+    return newTab(kind);
+  }
+  function closeTab(t) {
+    var i = tabs.indexOf(t); if (i < 0) return;
+    if (t.kind === "term") { try { api.shell_close(t.id).catch(noop); } catch (e) { /* ignore */ } try { if (t.term) t.term.dispose(); } catch (e) { /* ignore */ } if (t.host) t.host.remove(); }
+    tabs.splice(i, 1);
+    if (t === activeTab) {
+      activeTab = null;
+      if (!tabs.length) { paintTabs(); closeBrowser(); return; }
+      activate(tabs[Math.min(i, tabs.length - 1)]);
+    } else paintTabs();
+  }
+  function ensureBrowserTab() { if (!activeTab || activeTab.kind !== "browser") openKind("browser"); }
+  function pvSetTab(kind) { return openKind(kind); }
+  window.pvSetTab = pvSetTab;
+  window.paintTabs = paintTabs;
+  window.loadStartSites = loadStartSites;
+  function openPaneTab(kind) { openKind(kind); }
+
+  /* terminals: one PowerShell per terminal tab */
+  function showTermTab(t) {
     loadTerminalLibs().then(function () {
-      if (!pterm) {
-        pterm = new window.Terminal({ fontSize: 13, lineHeight: 1.35, cursorBlink: true, cursorStyle: "bar", cursorWidth: 2, scrollback: 4000,
+      Array.prototype.forEach.call($("pvTermHosts").children, function (h) { h.hidden = h !== t.host; });
+      if (!t.term) {
+        t.host = document.createElement("div"); t.host.className = "pt-host"; $("pvTermHosts").appendChild(t.host);
+        Array.prototype.forEach.call($("pvTermHosts").children, function (h) { h.hidden = h !== t.host; });
+        t.term = new window.Terminal({ fontSize: 13, lineHeight: 1.35, cursorBlink: true, cursorStyle: "bar", cursorWidth: 2, scrollback: 4000,
           fontFamily: "'Cascadia Code','Cascadia Mono',Consolas,monospace",
           theme: { background: "#0F1117", foreground: "#E6E8EE", cursor: "#4D5BFF", cursorAccent: "#0F1117", selectionBackground: "#2E3550",
             black: "#1B1E27", red: "#F2706B", green: "#7FD18B", yellow: "#E8C46A", blue: "#7C84F8", magenta: "#C792EA", cyan: "#6FC7D6", white: "#B3B7C4" } });
-        pfit = new window.FitAddon.FitAddon(); pterm.loadAddon(pfit); pterm.open($("pvTermHost"));
-        pterm.onData(function (d) { api.shell_write(d).catch(noop); });
-        pterm.onResize(function (sz) { api.shell_resize(sz.cols, sz.rows).catch(noop); });
-        window.addEventListener("resize", function () { if (pfit && pvTab === "term") { try { pfit.fit(); } catch (e) {} } });
-        if (window.ResizeObserver) new ResizeObserver(function () { if (pfit && pvTab === "term") { try { pfit.fit(); } catch (e) {} } }).observe($("pvTermHost"));
+        t.fit = new window.FitAddon.FitAddon(); t.term.loadAddon(t.fit); t.term.open(t.host);
+        t.term.onData(function (d) { api.shell_write(t.id, d).catch(noop); });
+        t.term.onResize(function (sz) { api.shell_resize(t.id, sz.cols, sz.rows).catch(noop); });
+        if (window.ResizeObserver) new ResizeObserver(function () { if (t === activeTab && t.fit) { try { t.fit.fit(); } catch (e) { /* ignore */ } } }).observe(t.host);
       }
-      pfit.fit();
-      return api.shell_start(pterm.cols, pterm.rows, pfPath || "");
+      if (activeTab !== t) return null;
+      try { t.fit.fit(); } catch (e) { /* ignore */ }
+      return api.shell_start(t.id, t.term.cols, t.term.rows, pfPath || "");
     }).then(function (r) {
-      if (!r) return;
+      if (!r || activeTab !== t) return;
       if (r.status !== "running" && r.status !== "started") { toast(r.status || "Could not start the terminal."); return; }
-      if (!ptTimer) ptTimer = setInterval(function () { api.shell_read().then(function (d) { if (d && pterm) pterm.write(d); }).catch(noop); }, 40);
-      pterm.focus();
+      if (ptTimer) clearInterval(ptTimer);
+      ptTimer = setInterval(function () {
+        if (!activeTab || activeTab.kind !== "term") return;
+        var cur = activeTab; api.shell_read(cur.id).then(function (d) { if (d && cur.term) cur.term.write(d); }).catch(noop);
+      }, 40);
+      t.term.focus();
     }).catch(function () { toast("Could not start the terminal."); });
   }
-  function pvSetTab(t) {
-    if (t !== "files" && t !== "term" && t !== "choose") t = "browser";
-    pvTab = t; pane.dataset.tab = t;
-    if (t === "browser" && pendingUrl) { var pu = pendingUrl; pendingUrl = ""; setTimeout(function () { navigate(pu); }, 0); }
-    Array.prototype.forEach.call(pane.querySelectorAll(".pv-tabbtn"), function (b) {
-      var on = b.getAttribute("data-tab") === t; b.classList.toggle("on", on); b.setAttribute("aria-selected", on ? "true" : "false");
-    });
-    $("pvFiles").hidden = t !== "files"; $("pvTerm").hidden = t !== "term"; $("pvChoose").hidden = t !== "choose";
-    if (t === "browser") loadStartSites();
-    if (t === "files") loadFiles(pfPath || "");
-    if (t === "term") startPaneTerm();
-    if (t !== "term" && ptTimer) { clearInterval(ptTimer); ptTimer = 0; }
-  }
-  window.pvSetTab = pvSetTab;
-  window.loadStartSites = loadStartSites;
-  function openPaneTab(t) { setPaneOpen(true); pvSetTab(t); }
-  Array.prototype.forEach.call(pane.querySelectorAll(".pv-tabbtn"), function (b) {
-    b.addEventListener("click", function () { pvSetTab(b.getAttribute("data-tab")); });
-  });
   Array.prototype.forEach.call(document.querySelectorAll(".pc-opt"), function (b) {
-    b.addEventListener("click", function () { pvSetTab(b.getAttribute("data-tab")); if (b.getAttribute("data-tab") === "browser") setTimeout(function () { var i = $("nsInput"); if (i && !$("pvStart").hidden) i.focus(); }, 60); });
+    b.addEventListener("click", function () { newTab(b.getAttribute("data-tab")); });   // each tile opens its own tab; Overview stays
   });
   $("pfUp").addEventListener("click", function () { if (pfParent) loadFiles(pfParent); });
   $("pfHome").addEventListener("click", function () { loadFiles(""); });
   $("pfRefresh").addEventListener("click", function () { loadFiles(pfPath); });
   $("pfReveal").addEventListener("click", function () { if (api && pfPath) api.file_reveal(pfPath).catch(noop); });
   $("ptRestart").addEventListener("click", function () {
-    if (!api || !pterm) return;
-    api.shell_restart().then(function () { pterm.reset(); return api.shell_start(pterm.cols, pterm.rows, pfPath || ""); }).catch(noop);
+    var t = activeTab; if (!api || !t || t.kind !== "term" || !t.term) return;
+    api.shell_restart(t.id).then(function () { t.term.reset(); return api.shell_start(t.id, t.term.cols, t.term.rows, pfPath || ""); }).catch(noop);
   });
   updNav();
   $("pvTab").hidden = paneOpen(); // visible from the start while the pane is closed
@@ -3292,10 +3602,9 @@
   var pendingUrl = "";
   function pollOpen() {
     api.poll_open().then(function (list) {
-      if (list && list.length) {   // the assistant asked for a page: do NOT pop the browser open, keep it until the user opens it
-        pendingUrl = list[list.length - 1]; uiLog("open request (kept): " + pendingUrl);
-        var h = String(pendingUrl).replace(/^https?:\/\//i, "").split(/[\/?#]/)[0] || "a page";
-        toast("Atlas found " + h + ". Open the Browser panel to see it.");
+      if (list && list.length) {   // the assistant was asked to open a page (preview it, show it): it opens in its own Browser tab
+        var u = list[list.length - 1]; uiLog("open request: " + u);
+        openInPane(u);
       }
     }).catch(noop).then(function () { setTimeout(pollOpen, 1500); });
   }
@@ -3748,7 +4057,7 @@
       ]],
       ["View", [
         ["Show or hide chats", "Ctrl+B", function () { $("sbToggle").click(); }],
-        ["Show or hide preview", "", function () { var t = $("paneToggle"); if (t) t.click(); }],
+        ["Show or hide overview", "", function () { var t = $("paneToggle"); if (t) t.click(); }],
         ["Side chat", "Ctrl+J", function () { if (sp && !sp.hidden) sideClose(); else sideOpen(); }],
         ["-"],
         ["Zoom in", "Ctrl+=", function () { zoomBy(1); }],
@@ -4776,20 +5085,35 @@
   var FAV_KEY = "auraFavs", provFilter = "";
   function getFavs() { try { return JSON.parse(localStorage.getItem(FAV_KEY) || "[]") || []; } catch (e) { return []; } }
   function setFavs(list) { try { localStorage.setItem(FAV_KEY, JSON.stringify(list)); } catch (e) { /* ignore */ } }
+  var kindFilter = "";
+  var KINDS = [["", "All models"], ["fav", "★ Favorites"], ["vision", "Vision"], ["think", "Reasoning"]];
+  function kindHit(el, k) {
+    if (!k) return true;
+    if (k === "fav") return el.dataset.fav === "1";
+    var claude = el.dataset.prov === "Anthropic" || el.dataset.prov === "Atlas";
+    if (k === "vision") return claude || /vision/.test(el.dataset.search);
+    if (k === "think") return el.dataset.think === "1" || (claude && el.dataset.id !== "auto");
+    return true;
+  }
+  function paintCtl() {
+    var pb = menu.querySelector(".mode-ctl.prov"), kb2 = menu.querySelector(".mode-ctl.kind");
+    if (pb) { pb.querySelector("span").textContent = provFilter || "Provider"; pb.classList.toggle("on", !!provFilter); }
+    if (kb2) { var kn = KINDS.filter(function (x) { return x[0] === kindFilter; })[0][1]; kb2.querySelector("span").textContent = kindFilter ? kn.replace("★ ", "") : "Filter"; kb2.classList.toggle("on", !!kindFilter); }
+  }
+  function closePops() { Array.prototype.forEach.call(menu.querySelectorAll(".mode-pop"), function (x) { x.hidden = true; }); Array.prototype.forEach.call(menu.querySelectorAll(".mode-ctl"), function (x) { x.setAttribute("aria-expanded", "false"); }); }
   function filterMenu() {
     var q = search ? search.value.trim().toLowerCase() : "", shown = 0, groupShown = null;
     Array.prototype.forEach.call(menu.children, function (el) {
       if (el.classList.contains("mode-group")) { el.hidden = true; groupShown = el; return; }
       if (!el.classList.contains("mode-item")) return;
-      var hit = (!q || el.dataset.search.indexOf(q) >= 0) &&
-        (!provFilter || (provFilter === "*fav" ? el.dataset.fav === "1" : el.dataset.prov === provFilter));
+      var hit = (!q || el.dataset.search.indexOf(q) >= 0) && (!provFilter || el.dataset.prov === provFilter) && kindHit(el, kindFilter);
       el.hidden = !hit;
       if (hit) { shown++; if (groupShown) groupShown.hidden = false; }
     });
     var none = menu.querySelector(".mode-none"), firstSeen = false;
     if (none) none.hidden = shown > 0;
     Array.prototype.forEach.call(menu.querySelectorAll(".mode-group"), function (g) { g.classList.toggle("first", !g.hidden && !firstSeen); if (!g.hidden) firstSeen = true; });
-    Array.prototype.forEach.call(menu.querySelectorAll(".mode-chip"), function (c) { c.classList.toggle("on", c.dataset.f === provFilter); c.setAttribute("aria-pressed", c.dataset.f === provFilter ? "true" : "false"); });
+    paintCtl();
     kb = -1; items().forEach(function (it) { it.classList.remove("kb"); });
   }
   function buildMenu() {
@@ -4798,31 +5122,43 @@
     var all = Array.prototype.slice.call(pills.children), favs = getFavs(), lastGroup = null;
     var head = document.createElement("div"); head.className = "mode-head"; head.setAttribute("role", "presentation"); // sticky: stays visible while the list scrolls
     if (all.length > 8) {
+      var row = document.createElement("div"); row.className = "mode-toprow";
       search = document.createElement("input");
       search.type = "search"; search.className = "mode-search"; search.placeholder = "Search models";
       search.setAttribute("aria-label", "Search models"); search.autocomplete = "off"; search.spellcheck = false;
       search.addEventListener("input", filterMenu);
-      head.appendChild(search);
+      row.appendChild(search);
+      var provs = {};
+      all.forEach(function (p) { var v = p.dataset.prov; if (v && v !== "Atlas") provs[v] = (provs[v] || 0) + 1; });
+      var names = Object.keys(provs).sort(function (x, y) { var rk = function (n) { return n === "Anthropic" ? 0 : n === "Local" ? 1 : 2; }; return rk(x) - rk(y) || x.localeCompare(y); });
+      function ctl(cls, label, options, current, onPick) {   // a small button + dropdown list, right next to the search box
+        var wrap = document.createElement("div"); wrap.className = "mode-ctlwrap";
+        var b = document.createElement("button"); b.type = "button"; b.className = "mode-ctl " + cls; b.tabIndex = -1; b.setAttribute("aria-haspopup", "listbox"); b.setAttribute("aria-expanded", "false");
+        b.innerHTML = '<span>' + label + '</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>';
+        var pop = document.createElement("div"); pop.className = "mode-pop"; pop.hidden = true; pop.setAttribute("role", "listbox");
+        options.forEach(function (o) {
+          var it = document.createElement("button"); it.type = "button"; it.className = "mode-opt"; it.tabIndex = -1; it.setAttribute("role", "option"); it.dataset.v = o[0];
+          it.innerHTML = '<span></span><i></i>'; it.firstChild.textContent = o[1]; it.lastChild.textContent = o[2] || "";
+          it.addEventListener("click", function (e) { e.stopPropagation(); onPick(o[0]); closePops(); filterMenu(); Array.prototype.forEach.call(pop.querySelectorAll(".mode-opt"), function (x) { x.classList.toggle("sel", x.dataset.v === (cls === "prov" ? provFilter : kindFilter)); }); });
+          pop.appendChild(it);
+        });
+        b.addEventListener("click", function (e) {
+          e.stopPropagation();
+          var open = pop.hidden; closePops();
+          if (open) { pop.hidden = false; b.setAttribute("aria-expanded", "true"); Array.prototype.forEach.call(pop.querySelectorAll(".mode-opt"), function (x) { x.classList.toggle("sel", x.dataset.v === current()); }); }
+        });
+        wrap.appendChild(b); wrap.appendChild(pop); return wrap;
+      }
+      row.appendChild(ctl("prov", "Provider", [["", "All providers"]].concat(names.map(function (n) { return [n, n, String(provs[n])]; })), function () { return provFilter; }, function (v) { provFilter = v; }));
+      row.appendChild(ctl("kind", "Filter", KINDS, function () { return kindFilter; }, function (v) { kindFilter = v; }));
+      head.appendChild(row);
+      menu.addEventListener("click", function (e) { if (!e.target.closest || !e.target.closest(".mode-ctlwrap")) closePops(); });
     }
-    var provs = [];   // filter chips: All, Favorites, then every provider that has models
-    all.forEach(function (p) { var v = p.dataset.prov; if (v && v !== "Atlas" && provs.indexOf(v) < 0) provs.push(v); });
-    if (all.length > 8) {
-      var chips = document.createElement("div"); chips.className = "mode-filters"; chips.setAttribute("role", "group"); chips.setAttribute("aria-label", "Filter models");
-      var chipList = [["", "All"]].concat(favs.length ? [["*fav", "★ Favorites"]] : []).concat(provs.map(function (v) { return [v, v]; }));
-      if (chipList.every(function (c) { return c[0] !== provFilter; })) provFilter = "";
-      chipList.forEach(function (c) {
-        var ch = document.createElement("button"); ch.type = "button"; ch.className = "mode-chip"; ch.dataset.f = c[0]; ch.textContent = c[1]; ch.tabIndex = -1;
-        ch.addEventListener("click", function () { provFilter = c[0]; filterMenu(); });
-        chips.appendChild(ch);
-      });
-      chips.addEventListener("wheel", function (e) { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { chips.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
-      head.appendChild(chips);
-    }
-    if (head.children.length) menu.appendChild(head);
+    menu.appendChild(head);
     function addRow(p, isFav) {
       var it = document.createElement("button");
       it.type = "button"; it.className = "mode-item"; it.setAttribute("role", "menuitemradio"); it.tabIndex = -1;
-      it.dataset.id = p.dataset.id; it.dataset.prov = p.dataset.prov || ""; it.dataset.fav = isFav ? "1" : "";
+      it.dataset.id = p.dataset.id; it.dataset.prov = p.dataset.prov || ""; it.dataset.fav = isFav ? "1" : ""; it.dataset.think = p.dataset.think || "";
       var b = document.createElement("b"); b.textContent = p.textContent;
       var s = document.createElement("small"); s.textContent = DESC[p.dataset.id] || p.title || "";
       it.dataset.search = (p.textContent + " " + s.textContent + " " + (p.dataset.group || "") + " " + (p.dataset.prov || "") + " " + (p.dataset.meta || "")).toLowerCase();
@@ -4867,10 +5203,10 @@
     var none = document.createElement("div"); none.className = "mode-none"; none.hidden = true;
     none.innerHTML = '<span>No model matches.</span>';
     var clr = document.createElement("button"); clr.type = "button"; clr.className = "mode-clear"; clr.textContent = "Clear search and filters"; clr.tabIndex = -1;
-    clr.addEventListener("click", function () { provFilter = ""; if (search) { search.value = ""; search.focus(); } filterMenu(); });
+    clr.addEventListener("click", function () { provFilter = ""; kindFilter = ""; if (search) { search.value = ""; search.focus(); } filterMenu(); });
     none.appendChild(clr); menu.appendChild(none);
     syncMode();
-    if (provFilter) filterMenu();
+    filterMenu();
   }
   function syncMode() {
     var act = pills.querySelector(".pill.active"), fullName = act ? (act.dataset.full || act.textContent) : "";
@@ -4888,7 +5224,7 @@
   function openMenu() {
     if (!menu.children.length) buildMenu();
     clearTimeout(hideTimer);
-    if (search && search.value) { search.value = ""; filterMenu(); }
+    provFilter = ""; kindFilter = ""; if (search) search.value = ""; closePops(); filterMenu();   // always start with the full list
     menu.style.maxHeight = Math.max(180, Math.min(500, modeBtn.getBoundingClientRect().top - 24)) + "px"; // never taller than the room above the box
     menu.hidden = false; modeBtn.setAttribute("aria-expanded", "true");
     void menu.offsetWidth; menu.classList.add("in"); // fade/slide in

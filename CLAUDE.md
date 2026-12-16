@@ -10,6 +10,7 @@ The user is a programming beginner. They want to use Claude but SAVE CLAUDE TOKE
 ## CLAUDE MODEL POLICY (user decision)
 - **Haiku** = routine work: routing, handing easy tasks to `do.bat`, short reports.
 - **Sonnet 5.5** = supervising big projects (specs, tests, diagnosing failures) and `claude -p` escalation from runner.py (CLAUDE_MODEL). If a big project starts while the session runs on Haiku, say in one line: "Big project: please type /model sonnet" (switching mid-chat is the user's only manual step; the rest is automatic).
+- **Atlas tuning sessions (this terminal) run on Opus 5.5** (user decision 2026-12-16; also set in `.claude/settings.local.json`). Read PROGRESS.md "ATLAS TUNING TERMINAL" first.
 - **Opus 5.5** = the FINAL POLISH only, one pass. Run it with `polish.bat "<what to polish>"` (calls `claude -p --model claude-opus-5-5`), so the main chat does not have to switch models.
 
 ## DECISION RULE (decide first, in one line, cheapest path wins)

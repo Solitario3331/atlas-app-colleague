@@ -83,20 +83,17 @@
   </main>
 
   <!-- Right: browser pane, styled as the WORKSPACE panel -->
-  <aside id="preview" aria-label="Preview and browser">
+  <aside id="preview" aria-label="Overview, browser, files and terminal">
     <div class="pv-head">
-      <span class="pv-title">Preview</span><span class="pv-tag">Main</span>
+      <span class="pv-title" id="pvTitle">Overview</span><span class="pv-tag">Main</span>
       <span class="pv-fill"></span>
+      <button id="pvNewTab" type="button" title="Open a Preview, Browser, Terminal or Files tab" aria-label="Open a new tab" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
       <button id="pvWin" type="button" title="Open in a browser window" aria-label="Open in a browser window"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 9h16"/></svg></button>
       <button id="pvOpen" type="button" title="Open in my normal browser" aria-label="Open in my normal browser"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5H5V6h5"/></svg></button>
       <button id="pvFull" type="button" title="Full screen" aria-label="Full screen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg></button>
       <button id="pvClose" type="button" title="Close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </div>
-    <div class="pv-tabs" role="tablist" aria-label="Workspace">
-      <button class="pv-tabbtn on" type="button" role="tab" aria-selected="true" data-tab="browser"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c3.2 3.4 3.2 13.6 0 17M12 3.5c-3.2 3.4-3.2 13.6 0 17"/></svg>Browser</button>
-      <button class="pv-tabbtn" type="button" role="tab" aria-selected="false" data-tab="files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Files</button>
-      <button class="pv-tabbtn" type="button" role="tab" aria-selected="false" data-tab="term"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6l6 6-6 6M12 18h8"/></svg>Terminal</button>
-    </div>
+    <div class="pv-tabs" id="pvTabs" role="tablist" aria-label="Tabs"></div>
     <div class="pv-bar">
       <button id="pvBack" type="button" title="Back" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
       <button id="pvFwd" type="button" title="Forward" aria-label="Forward"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>
@@ -112,7 +109,7 @@
         <div class="ns-wrap">
           <form id="nsForm" class="ns-search" role="search">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
-            <input id="nsInput" type="text" spellcheck="false" autocomplete="off" placeholder="Search or type an address" aria-label="Search or type an address">
+            <input id="nsInput" type="text" spellcheck="false" autocomplete="off" placeholder="Search the web or type an address" aria-label="Search the web or type an address">
           </form>
           <button id="pvNewest" type="button" hidden>Newest website</button>
           <div id="nsSitesSec" hidden></div><div id="nsSites" hidden></div><div id="nsRecentSec" hidden></div><div id="nsRecent" hidden></div><button id="nsClear" type="button" hidden></button>
@@ -120,14 +117,25 @@
       </div>
       <div id="pvBlocked" class="pv-card" hidden><span class="pv-kicker">Blocked by the site</span><strong>This site can't be shown inside Atlas</strong><span id="pvBlockedUrl" class="pv-url2"></span><p>Some big sites refuse to load in a side pane. They work fine in their own window.</p><div class="pv-actions"><button id="pvBlockWin" type="button">Open in a browser window</button><button id="pvBlockExt" type="button">Open in my normal browser</button></div></div>
     </div>
-    <div id="pvChoose" class="pv-panel" role="tabpanel" aria-label="Open in the workspace">
+    <div id="pvChoose" class="pv-panel" role="tabpanel" aria-label="Overview">
       <div class="pc-wrap">
-        <h2>What do you want to open?</h2>
+        <h3 class="ov-h">Open</h3>
         <div class="pc-grid">
+          <button type="button" class="pc-opt" data-tab="preview"><i><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M3.5 9h17"/></svg></i><b>Preview</b></button>
           <button type="button" class="pc-opt" data-tab="browser"><i><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c3.2 3.4 3.2 13.6 0 17M12 3.5c-3.2 3.4-3.2 13.6 0 17"/></svg></i><b>Browser</b></button>
-          <button type="button" class="pc-opt" data-tab="files"><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></i><b>Files</b></button>
           <button type="button" class="pc-opt" data-tab="term"><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6l6 6-6 6M12 18h8"/></svg></i><b>Terminal</b></button>
+          <button type="button" class="pc-opt" data-tab="files"><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></i><b>Files</b></button>
         </div>
+        <div id="ovTabsSec" class="ns-prev" hidden><div class="ns-ph"><span>Open tabs</span></div><div id="ovTabs" class="ns-prows" role="list"></div></div>
+      </div>
+    </div>
+    <div id="pvPrevPage" class="pv-panel" role="tabpanel" aria-label="Preview" hidden>
+      <div class="pc-wrap">
+        <form id="ncForm" class="ns-search" role="search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+          <input id="ncInput" type="text" spellcheck="false" autocomplete="off" placeholder="Search previews, or type an address" aria-label="Search previews, or type an address">
+        </form>
+        <div id="ncPrevSec" class="ns-prev" hidden><div class="ns-ph"><span id="ncPrevT">Recent previews</span><button type="button" id="ncPrevMore" hidden>Show all</button></div><div id="ncPrev" class="ns-prows" role="list"></div></div>
       </div>
     </div>
     <div id="pvFiles" class="pv-panel" role="tabpanel" aria-label="Files" hidden>
@@ -142,14 +150,14 @@
     </div>
     <div id="pvTerm" class="pv-panel" role="tabpanel" aria-label="Terminal" hidden>
       <div class="pt-bar"><span class="pt-name">PowerShell</span><span class="pv-fill"></span><button id="ptRestart" type="button">Restart</button></div>
-      <div id="pvTermHost" class="pt-host"></div>
+      <div id="pvTermHosts" class="pt-hosts"></div>
     </div>
-  </aside>
-  <button id="pvTab" type="button" title="Open the preview" aria-label="Open the preview" hidden>PREVIEW</button>
+</aside>
+  <button id="pvTab" type="button" title="Open the overview" aria-label="Open the overview" hidden>OVERVIEW</button>
 
   <!-- Window buttons (no native title bar) -->
   <div id="winctl">
-    <button id="paneToggle" type="button" title="Preview &amp; browser" aria-label="Show or hide the preview" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM15 5v14"/></svg></button>
+    <button id="paneToggle" type="button" title="Overview, browser, files and terminal" aria-label="Show or hide the overview" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM15 5v14"/></svg></button>
     <button id="wcMin" type="button" title="Minimize" aria-label="Minimize"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8"/></svg></button>
     <button id="wcMax" type="button" title="Maximize" aria-label="Maximize"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5h7v7h-7z"/></svg></button>
     <button id="wcClose" type="button" title="Close" aria-label="Close"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2l8 8M10 2L2 10"/></svg></button>
