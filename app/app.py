@@ -905,6 +905,14 @@ _ANNOT_JS = r'''
   setInterval(function () { if (items.length) placeAll(); }, 300);
   window.addEventListener("message", function (e) {
     var d = e.data || {};
+    if (d.aura === "annot-rects") {   // where each note is on screen right now (for its own cropped screenshot)
+      parent.postMessage({ aura: "annot-rects", rects: items.map(function (i) {
+        if (!i.el.isConnected) return null;
+        var r = i.el.getBoundingClientRect();
+        return i.region ? { x: r.left + i.dx, y: r.top + i.dy, w: i.region.w, h: i.region.h } : { x: r.left, y: r.top, w: r.width, h: r.height };
+      }), vw: window.innerWidth, vh: window.innerHeight }, "*");
+      return;
+    }
     if (d.aura === "annot" || d.aura === "annot-scale") {
       if (d.scale > 0) inv = 1 / d.scale;
       if (d.aura === "annot") { if (d.on) { on = true; document.documentElement.style.cursor = "crosshair"; } else off(); }

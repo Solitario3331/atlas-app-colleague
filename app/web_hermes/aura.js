@@ -898,6 +898,7 @@
       el: w,
       phase: function (p) { if (p === "act") p = "work"; if (p !== cur && STATUS[p]) { if (p !== "think") started = true; cur = p; idx = -1; fixed = ""; pick(); } },
       say: function (text) { fixed = String(text || ""); pick(); },
+      go: function () { if (!started) { started = true; pick(); } },   // the model has started (thinking counts)
       stop: function () { clearInterval(timer); if (stopLoader) stopLoader(); w.remove(); }
     };
   }
@@ -2215,7 +2216,7 @@
     }
     function handle(e) {
       if (e.t === "new_bubble") newBubble();
-      else if (e.t === "think") { st.phase("think"); think(e, false); }
+      else if (e.t === "think") { st.phase("think"); if (st.go) st.go(); think(e, false); }
       else if (e.t === "draft") { work().draft(e); keepStatusLast(); }
       else if (e.t === "text") {
         endThink(); st.phase("write");
@@ -3333,7 +3334,7 @@
         if (n.region) return n.n + ". A selected area " + n.region.w + "x" + n.region.h + " px (top-left at x=" + n.region.x + ", y=" + n.region.y + " on the page; the viewport is " + n.vw + "x" + n.vh + "), around " + (n.sel ? n.sel : "the page") + (n.text ? ' "' + n.text + '"' : "") + "\n   Change: " + n.comment;
         return n.n + ". " + n.tag + (n.text ? ' "' + n.text + '"' : "") + " (CSS: " + n.sel + ")\n   Change: " + n.comment;
       });
-      var msg = "Please fix these things in my website (" + where + ", page " + notes[0].page + "). Each numbered note points at one exact element on the page (the numbered orange pins in the attached screenshot):\n\n" + lines.join("\n");
+      var msg = "Please fix these things in my website (" + where + ", page " + notes[0].page + "). Each numbered note points at one exact element or selected area on the page; the attached screenshots show each one up close, in the same order, with its numbered orange pin:\n\n" + lines.join("\n");
       function finish() {
         tray.style.visibility = "";
         input.value = msg; input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -3343,12 +3344,39 @@
       }
       var r = frame.getBoundingClientRect();
       tray.style.visibility = "hidden";
-      setTimeout(function () {   // let the bar disappear, then take a picture of the page with its pins
+      function shoot(boxes) {   // one picture per note, cropped around it (pin included); the whole page if none can be taken
         if (!api || !api.capture_region) { finish(); return; }
-        api.capture_region(r.left, r.top, r.width, r.height, window.innerWidth).then(function (res) {
-          if (res && res.ok) { pics.push({ media_type: res.media_type, data: res.data }); renderThumbs(); }
-          finish();
-        }).catch(finish);
+        var k = 0, got = 0;
+        function next() {
+          if (k >= boxes.length) {
+            if (got || boxes.full) { finish(); return; }
+            boxes = [[r.left, r.top, r.width, r.height]]; boxes.full = true; k = 0; next(); return;
+          }
+          var b = boxes[k++];
+          api.capture_region(b[0], b[1], b[2], b[3], window.innerWidth).then(function (res) {
+            if (res && res.ok) { pics.push({ media_type: res.media_type, data: res.data }); got++; renderThumbs(); }
+            next();
+          }).catch(next);
+        }
+        next();
+      }
+      var asked = false;
+      function onRects(e) {
+        var d = e.data || {}; if (d.aura !== "annot-rects" || e.source !== frame.contentWindow) return;
+        window.removeEventListener("message", onRects); if (asked === "done") return; asked = "done";
+        var k = r.width / Math.max(1, d.vw || frame.clientWidth), pad = 28;   // the page may be shown smaller (desktop fit, phone, tablet)
+        var boxes = (d.rects || []).slice(0, 6).map(function (q) {
+          if (!q) return null;
+          var x1 = Math.max(r.left, r.left + (q.x - pad) * k), y1 = Math.max(r.top, r.top + (q.y - pad) * k);
+          var x2 = Math.min(r.right, r.left + (q.x + q.w + pad) * k), y2 = Math.min(r.bottom, r.top + (q.y + q.h + pad) * k);
+          return (x2 - x1 >= 24 && y2 - y1 >= 24) ? [x1, y1, x2 - x1, y2 - y1] : null;
+        }).filter(Boolean);
+        shoot(boxes);
+      }
+      window.addEventListener("message", onRects);
+      setTimeout(function () {   // let the bar disappear, then take the pictures
+        try { frame.contentWindow.postMessage({ aura: "annot-rects" }, "*"); } catch (x) { /* ignore */ }
+        setTimeout(function () { if (!asked) { asked = "done"; window.removeEventListener("message", onRects); shoot([]); } }, 700);   // the page did not answer: the whole page
       }, 140);
     });
     window.addEventListener("message", function (e) {
