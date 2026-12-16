@@ -51,6 +51,7 @@ LOG = ROOT / "logs" / "agent.log"
 IN_AURA = bool(os.environ.get("AURA_APP"))
 PROGRESS = bool(os.environ.get("AURA_PROGRESS"))   # the Atlas app shows live step lines (lines starting with @@aura)
 PROGRESS_PREFIX = "@@aura "
+OWN = bool(os.environ.get("AURA_OWN"))   # picked as a model in Atlas: itself, with its real thinking and steps shown
 OLLAMA_URL = _ollama_url()
 NUM_CTX = int(_env_num("QWEN_NUM_CTX", 65536))
 MAX_STEPS = 30
@@ -215,8 +216,13 @@ AURA_RULES = " ".join((
     "write the answer right in the chat and never open any page for it.",
 ))
 
+if OWN:  # itself: no Atlas name and no forced reply style, only what it needs to use the tools
+    SYSTEM = SYSTEM.replace("Do not ask questions and do not explain plans: act, check the result, fix errors, then finish "
+                            "with ONE short line saying what you did. ", "")
+    SYSTEM += " You are Qwen 3.8, running on the user's own PC and being used inside the Atlas desktop app. Think, work and write as you normally do."
 if IN_AURA:
-    SYSTEM += " " + AURA_RULES
+    if not OWN:
+        SYSTEM += " " + AURA_RULES
     TOOLS.append(_tool(
         "open_website",
         "Open a web page (YouTube, Google, any website) or a local website file (full path to an .html file "
@@ -742,6 +748,8 @@ def _chat(messages, tools, think: bool, vary: bool) -> dict:
                 m = chunk.get("message") or {}
                 if m.get("thinking"):  # never cut short: thinking is what makes the answers good
                     thinking.append(m["thinking"])
+                    if OWN and (len(thinking) == 1 or len(thinking) % 6 == 0):
+                        emit({"t": "think", "text": "".join(thinking), "first": len(thinking) == 1})
                 if m.get("content"):
                     content.append(m["content"])
                 if m.get("tool_calls"):
@@ -755,6 +763,8 @@ def _chat(messages, tools, think: bool, vary: bool) -> dict:
             sys.exit(f"Ollama took too long to answer (no reply for {int(READ_GAP // 60)} min). Try again later.")
         sys.exit(f"Lost the connection to Ollama at {OLLAMA_URL}. Is that PC still on?")
     msg = {"role": "assistant", "content": "".join(content)}
+    if OWN and thinking:
+        emit({"t": "think", "text": "".join(thinking)})
     if thinking:  # kept in the history, like the old (non-streamed) reply did
         msg["thinking"] = "".join(thinking)
     if calls:
@@ -842,7 +852,10 @@ def main(task: str, images: list[str] | None = None) -> None:
             if not IN_AURA:  # inside the Atlas app the raw steps stay in logs/agent.log only
                 print(f"[{step}] {name}: {json.dumps(args)[:200]}", flush=True)
             ev = agent_step(name, args)
-            emit({"t": "step", "kind": ev.get("kind", "work"), "text": ev.get("text", ""), "detail": agent_detail(name, args)})
+            if OWN:
+                emit({"t": "tool", "kind": ev.get("kind", "work"), "text": "", "own": [name, str(agent_detail(name, args) or "")[:160]]})
+            else:
+                emit({"t": "step", "kind": ev.get("kind", "work"), "text": ev.get("text", ""), "detail": agent_detail(name, args)})
             out = (run_tool(name, args) if PC_OK or name not in PC_TOOLS else
                    "Not available: the user did not ask for screen, mouse or keyboard use. Finish without it.")
             emit({"t": "result", "out": clip_detail(out, DETAIL_OUT)})

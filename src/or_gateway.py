@@ -168,6 +168,9 @@ def parse_stream_line(line):
                     content = delta.get("content")
                     if isinstance(content, str) and content:
                         return ("text", content)
+                    thought = delta.get("reasoning")
+                    if isinstance(thought, str) and thought:
+                        return ("think", thought)
         return ("skip", "")
     return ("skip", "")
 
@@ -225,7 +228,7 @@ class Gateway:
         self._catalog = parse_models(json.loads(text), self.build_mode)
         return self._catalog
 
-    def chat(self, model, messages, **kw):
+    def chat(self, model, messages, on_think=None, **kw):
         self._require_key()
         if self._catalog is None:
             self.models()
@@ -243,6 +246,9 @@ class Gateway:
             kind, value = parse_stream_line(line)
             if kind == "text":
                 yield value
+            elif kind == "think":
+                if on_think:
+                    on_think(value)
             elif kind == "done":
                 break
             elif kind == "error":

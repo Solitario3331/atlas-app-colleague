@@ -84,10 +84,13 @@ MODES = ("atlas", "claude", "qwen", "auto", "polish", "opus")
 OR_KEY_FILE = ROOT / "openrouter_key.txt"          # your OpenRouter key (one line, never shown, never shipped)
 OR_LIVE_FLAG = ROOT / "openrouter_live.txt"        # while building only free models run; this file switches paid ones on
 OR_CACHE = ROOT / "logs" / "or_models.json"
-OR_SYSTEM = ("You are an AI model being used inside Atlas, a desktop app. Answer clearly and briefly. You cannot create files or run anything yourself. "
+OR_SYSTEM = ("You are an AI model being used inside Atlas, a desktop app. You cannot create files or run anything yourself. "
              "When the user asks for a website or web page, reply with ONE complete, self-contained HTML file (inline CSS and JavaScript, "
-             "no external files) inside a single ```html code block, then one or two short lines about it. Atlas saves that page and "
+             "no external files) inside a single ```html code block. Atlas saves that page and "
              "opens it in the preview by itself, so never explain how to save or open it.")
+OL_SYSTEM = ("When the user asks for a website or web page, reply with ONE complete, self-contained HTML file (inline CSS and JavaScript, "
+             "no external files) inside a single ```html code block. Atlas saves that page and opens it in its preview panel by itself. "
+             "To show a page you already wrote again (the user says preview it, open it, show it), use the open_preview tool; do not write it again.")
 _HTML_BLOCK = re.compile(r"```html\s*\n(.*?)```", re.S | re.I)
 CLAUDE_MODE_MODELS = {m["id"]: m["model"] for m in or_models.CLAUDE_MODELS}   # mode -> Claude model (streaming chats)
 IDLE_STOP_SECONDS = 20 * 60             # stop a chat's background process after 20 idle minutes
@@ -745,6 +748,21 @@ def _wait_for_window(title: str, tries: int, pause: float):
 _PICK_JS = '(function () {\n  if (window.parent === window || window.__auraPick) return;\n  window.__auraPick = 1;\n  var on = false, box = null;\n  function sel(el) {\n    var parts = [];\n    while (el && el.nodeType === 1 && el !== document.body && parts.length < 5) {\n      var s = el.tagName.toLowerCase();\n      if (el.id) { parts.unshift(s + "#" + el.id); break; }\n      var c = typeof el.className === "string" ? el.className.trim().split(/\\s+/).filter(Boolean).slice(0, 2).join(".") : "";\n      if (c) s += "." + c;\n      var p = el.parentNode;\n      if (p && p.children) {\n        var same = Array.prototype.filter.call(p.children, function (x) { return x.tagName === el.tagName; });\n        if (same.length > 1) s += ":nth-of-type(" + (same.indexOf(el) + 1) + ")";\n      }\n      parts.unshift(s); el = el.parentNode;\n    }\n    return parts.join(" > ");\n  }\n  function mark(el) {\n    if (!box) {\n      box = document.createElement("div");\n      box.style.cssText = "position:fixed;pointer-events:none;z-index:2147483647;border:2px solid #4d7cff;background:rgba(77,124,255,.12);border-radius:3px;transition:all .06s";\n      document.documentElement.appendChild(box);\n    }\n    var r = el.getBoundingClientRect();\n    box.style.left = r.left + "px"; box.style.top = r.top + "px"; box.style.width = r.width + "px"; box.style.height = r.height + "px";\n    box.style.display = "block";\n  }\n  function stop() { on = false; if (box) box.style.display = "none"; document.documentElement.style.cursor = ""; }\n  document.addEventListener("mousemove", function (e) { if (on && e.target) mark(e.target); }, true);\n  document.addEventListener("click", function (e) {\n    if (!on) return;\n    e.preventDefault(); e.stopPropagation();\n    var el = e.target, t = (el.innerText || el.alt || el.value || el.title || "").replace(/\\s+/g, " ").trim().slice(0, 80);\n    parent.postMessage({ aura: "picked", tag: el.tagName.toLowerCase(), text: t, sel: sel(el),\n      page: decodeURIComponent(location.pathname.split("/").pop() || "index.html") }, "*");\n    stop();\n  }, true);\n  document.addEventListener("keydown", function (e) { if (on && e.key === "Escape") { stop(); parent.postMessage({ aura: "pickoff" }, "*"); } }, true);\n  window.addEventListener("message", function (e) {\n    var d = e.data || {};\n    if (d.aura === "pick") { on = !!d.on; document.documentElement.style.cursor = on ? "crosshair" : ""; if (!on && box) box.style.display = "none"; }\n  });\n  try { window.parent.postMessage({ aura: "page", path: location.pathname }, "*"); } catch (e) {}\n  document.addEventListener("dragenter", function (e) {\n    var t = e.dataTransfer && e.dataTransfer.types;\n    if (t && Array.prototype.indexOf.call(t, "Files") !== -1) window.parent.postMessage({ aura: "drag" }, "*");\n  }, true);\n})();\n'
 
 
+_CONSOLE_JS = r"""<script>(function(){if(window.parent===window||window.__auraCon)return;window.__auraCon=1;
+function txt(a){try{return typeof a==="string"?a:(a instanceof Error?(a.stack||a.message):JSON.stringify(a));}catch(e){return String(a);}}
+function send(lv,args){try{parent.postMessage({aura:"console",lv:lv,msg:Array.prototype.map.call(args,txt).join(" ").slice(0,3000)},"*");}catch(e){}}
+["log","info","warn","error","debug"].forEach(function(k){var o=console[k];console[k]=function(){send(k,arguments);return o.apply(console,arguments);};});
+window.addEventListener("error",function(e){if(e.message)send("error",[e.message+(e.filename?"  ("+e.filename.split("/").pop().split("?")[0]+":"+e.lineno+")":"")]);});
+window.addEventListener("unhandledrejection",function(e){send("error",["Uncaught (in promise) "+txt(e.reason&&e.reason.message||e.reason)]);});})();</script>""".encode("utf-8")
+
+
+def _with_console(body: bytes) -> bytes:
+    """Put the console catcher first in the page's <head>, so even early messages reach the Atlas console."""
+    m = re.search(rb"<head[^>]*>", body[:4000], re.I)
+    at = m.end() if m else 0
+    return body[:at] + _CONSOLE_JS + body[at:]
+
+
 _ANNOT_JS = r'''
 (function () {
   if (window.parent === window || window.__auraAnnot) return;
@@ -947,6 +965,7 @@ class _DevProxyHandler(http.server.BaseHTTPRequestHandler):
                 tag = b'<script src="/__aura_pick.js"></script>'
                 cut = low.rfind(b"</body>")
                 data = data[:cut] + tag + data[cut:] if cut >= 0 else data + tag
+                data = _with_console(data)
             self.send_response(r.status_code)
             for k, v in r.headers.items():
                 kl = k.lower()
@@ -1011,6 +1030,7 @@ class _PreviewHandler(http.server.SimpleHTTPRequestHandler):
         low = body.lower()
         cut = low.rfind(b"</body>")
         body = body[:cut] + tag + body[cut:] if cut >= 0 else body + tag
+        body = _with_console(body)
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
@@ -1452,7 +1472,9 @@ def _persona(mode=None) -> str:
         known = ""
     cli = '"{}" "{}" add "<fact>"'.format(_HOOK_PY.as_posix(), (ROOT / "src" / "memory_cli.py").as_posix())
     plain = (mode in PLAIN_MODES) and not CLOUD_ONLY
-    out = (PLAIN_PERSONA + " ATLAS FUNCTIONS (built into this app, use them whenever the user asks for them): " + ATLAS_FUNCTIONS if plain else AURA_PERSONA) + _identity(mode) + (
+    if plain:
+        return _plain_persona(mode, known, cli)
+    out = AURA_PERSONA + _identity(mode) + (
         " MEMORY: you remember lasting facts about the user across chats. When the user tells you something"
         " lasting about themselves (name, people, projects, devices, likes, how they want answers) or asks you to"
         " remember something, save it quietly by running this command once: " + cli + " with ONE short"
@@ -1478,6 +1500,29 @@ def _persona(mode=None) -> str:
     if known:
         out += " WHAT YOU REMEMBER ABOUT THE USER (use it naturally, do not list it unless asked):\n" + known
     return out
+def _plain_persona(mode, known, cli) -> str:
+    """For Fable / Opus / Sonnet / Haiku: only WHAT Atlas can do and how. Nothing about how to think, work or write."""
+    def tool(name):
+        return '"{}" "{}"'.format(_HOOK_PY.as_posix(), (ROOT / "src" / name).as_posix())
+    label = {m["id"]: m["label"] for m in or_models.CLAUDE_MODELS}.get(mode, "Sonnet 5.5")
+    out = (
+        "You are Claude %s by Anthropic, running inside Atlas, a desktop app built by Amar & Arry. Be yourself: think, work and"
+        " write exactly as you normally would. Below is only a reference for what this app can do, for when a request needs it."
+        " Do not bring these up or offer them unprompted.\n"
+        "- Show a web page, local site or html file to the user (their preview panel, used instead of their own browser unless they ask otherwise): run %s <url or path>\n"
+        "- See the Atlas window: run %s and read the picture file it prints. The Atlas window itself is not operated with mouse or keyboard.\n"
+        "- Control other apps with mouse and keyboard: do.bat \"control the PC: <task>\". If it asks to confirm a final step, ask the user, then rerun with 'The user confirmed: yes'.\n"
+        "- Play on YouTube in Atlas: do.bat \"play <what> on YouTube\". Pause/resume/mute it: do.bat \"pause the video\".\n"
+        "- Watch a video link (TikTok, Instagram, YouTube...): do.bat \"watch this video and tell me what happens: <link>\"; follow-up: do.bat \"ask about this video <link>: <question>\". Long ones finish in the background; rerun later.\n"
+        "- Make a picture: do.bat \"generate an image: <description>\" and put the image line it returns in your reply so it shows in the chat.\n"
+        "- Reminders and scheduled tasks: %s add [--remind] --atlas (--in MINUTES | --at HH:MM | --daily HH:MM | --weekly monday HH:MM | --every MINUTES) \"what\"; also list, remove <id>.\n"
+        "- Remember a lasting fact about the user for future chats: %s \"<one short sentence>\" (never passwords, keys or money details).\n"
+    ) % (label, tool("open_preview.py"), tool("aura_shot.py"), tool("schedule_cli.py"), cli)
+    if known:
+        out += "What Atlas remembers about the user:\n" + known
+    return out
+
+
 _HOOK_PY = Path(sys.executable).with_name("python.exe")
 if not _HOOK_PY.exists():
     _HOOK_PY = Path(shutil.which("python") or sys.executable)
@@ -1537,7 +1582,12 @@ def _ollama_models() -> list:
             seen.add(key)
             short = name.split("/")[-1].replace(":latest", "")
             gb = (m.get("size") or 0) / 1e9
-            out.append({"id": "ol:" + name, "label": short[:36], "meta": ("%.0f GB" % gb) if gb >= 1 else ""})
+            think = False
+            try:
+                think = "thinking" in (requests.post(url + "/api/show", json={"model": name}, timeout=2).json().get("capabilities") or [])
+            except Exception:
+                pass
+            out.append({"id": "ol:" + name, "label": short[:36], "meta": ("%.0f GB" % gb) if gb >= 1 else "", "think": think})
         return out
     except Exception:
         return []
@@ -1627,6 +1677,7 @@ class Api:
         self._jobs_lock = threading.Lock()
         self._local_lock = threading.Lock()  # one local-helper task at a time (one graphics card)
         self._reaper_on = False
+        self._plain_basic = False  # True if this PC's Claude is too old for the plain-model options
         self._sending = set()  # chats whose message is being handed over right now
         self._handoff_busy = set()
         self._handoff_lock = threading.Lock()
@@ -3167,6 +3218,8 @@ class Api:
         if str(mode).startswith("ol:"):
             return self._ask_ollama(text, str(mode)[3:], job)
         if mode in ("qwen", "auto"):
+            if job is not None:
+                job["own"] = mode == "qwen"   # Qwen picked as a model: it is shown as itself
             reply = self._ask_local(text, images, job, force_no_think=(mode == "auto"))  # Quick: never thinks
             if job and job["stopped"]:
                 return "Stopped.", "Note"
@@ -3183,39 +3236,109 @@ class Api:
             return self._polish(sid, text, stop)
         return self._one_shot(text, AURA_MODEL, "Claude", _claude_session(sid), CLAUDE_TIMEOUTS["claude"], stop)
 
+    @staticmethod
+    def _job_think(job, acc, piece):
+        """Stream a model's own thinking into the page (acc = [text so far, time of the last update])."""
+        first = not acc[0]
+        acc[0] += piece
+        if job and (first or time.time() - acc[1] > 0.12):
+            acc[1] = time.time()
+            ev = {"t": "think", "text": acc[0]}
+            if first:
+                ev["first"] = True
+            with job["lock"]:
+                live_state.apply(job["live"], ev)
+                live_state.push(job["events"], ev)
+
+    OL_TOOLS = [{"type": "function", "function": {
+        "name": "open_preview",
+        "description": "Open a web page you already wrote in this chat in the Atlas preview panel next to the chat, so the user sees it. "
+                       "Use it when the user asks to preview, open or show it. Do not write the page again for that.",
+        "parameters": {"type": "object", "properties": {}, "required": []}}}]
+
+    def _open_last_page(self, sid) -> str:
+        """The open_preview tool: show the page this chat made (else the newest page a model wrote) in the preview."""
+        try:
+            page = self._chat_site(sid) if sid else None
+            if not page:
+                made = sorted((ROOT / "sites").glob("chat-site-*/index.html"), key=lambda f: f.stat().st_mtime)
+                page = str(made[-1]) if made else None
+            if not page:
+                return "There is no page from this chat yet. Write the page first (one complete html block)."
+            self._queue_open(self._serve_site(page)["url"])
+            return ("Opened " + Path(page).parent.name + " in the Atlas preview panel; the user can see it now. "
+                    "Now tell the user it is open, briefly. Do not write or repeat the page.")
+        except Exception as exc:
+            _log("open_preview tool failed: " + repr(exc))
+            return "Could not open the preview."
+
     def _ask_ollama(self, text, model, job):
-        """One message to another model installed in Ollama (plain chat, streamed into the page). Returns (reply, who)."""
+        """One message to another model installed in Ollama (streamed into the page). It can open the preview itself
+        (open_preview tool) when the model supports tools. Returns (reply, who)."""
         import requests
         url = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
-        acc, last = [], 0.0
+        acc, last, thought = [], 0.0, ["", 0.0]
+        sid = (job or {}).get("sid")
         try:
-            body = {"model": model, "stream": True, "messages": [
-                {"role": "system", "content": "You are %s, an AI model running on the user's own PC and being used inside the Atlas desktop app. If asked who you are, say so. Answer clearly." % model.split("/")[-1]},
-                {"role": "user", "content": text}]}
-            with requests.post(url + "/api/chat", json=body, stream=True, timeout=(5, 600)) as r:
-                if r.status_code != 200:
-                    return "That model could not start (is it still installed in Ollama?).", "App"
-                for line in r.iter_lines():
-                    if job and job["stopped"]:
-                        return "Stopped.", "Note"
-                    if not line:
-                        continue
-                    try:
-                        ev = json.loads(line.decode("utf-8", "replace"))
-                    except ValueError:
-                        continue
-                    piece = (ev.get("message") or {}).get("content") or ""
-                    if piece:
-                        acc.append(piece)
-                        if job and time.time() - last > 0.12:
-                            last = time.time()
-                            e2 = {"t": "text", "text": "".join(acc)}
-                            with job["lock"]:
-                                live_state.apply(job["live"], e2)
-                                live_state.push(job["events"], e2)
-                    if ev.get("done"):
-                        break
-            return ("".join(acc).strip() or "No answer."), "Local"
+            msgs = [{"role": "system", "content": "You are %s, an AI model running on the user's own PC and being used inside the Atlas desktop app. If asked who you are, say so. " % model.split("/")[-1] + OL_SYSTEM},
+                    {"role": "user", "content": text}]
+            body = {"model": model, "stream": True, "messages": msgs, "tools": self.OL_TOOLS,
+                    "think": ({"max": "high"}.get(_THINK.get("level"), _THINK.get("level") or "medium") if _THINK.get("on", True) else False)}
+            opened = False
+            for _round in range(4):
+                r = requests.post(url + "/api/chat", json=body, stream=True, timeout=(5, 600))
+                if r.status_code == 400 and isinstance(body.get("think"), str):   # no effort levels: just thinking on
+                    body["think"] = True
+                    r = requests.post(url + "/api/chat", json=body, stream=True, timeout=(5, 600))
+                for key in ("think", "tools"):   # a model that cannot think / use tools: ask without it
+                    if r.status_code == 400 and key in (r.text or "").lower() and key in body:
+                        body.pop(key)
+                        r = requests.post(url + "/api/chat", json=body, stream=True, timeout=(5, 600))
+                calls, said = [], []
+                with r:
+                    if r.status_code != 200:
+                        return "That model could not start (is it still installed in Ollama?).", "App"
+                    for line in r.iter_lines():
+                        if job and job["stopped"]:
+                            return "Stopped.", "Note"
+                        if not line:
+                            continue
+                        try:
+                            ev = json.loads(line.decode("utf-8", "replace"))
+                        except ValueError:
+                            continue
+                        m = ev.get("message") or {}
+                        if m.get("thinking"):
+                            self._job_think(job, thought, m["thinking"])
+                        if m.get("tool_calls"):
+                            calls.extend(m["tool_calls"])
+                        piece = m.get("content") or ""
+                        if piece:
+                            acc.append(piece)
+                            said.append(piece)
+                            if job and time.time() - last > 0.12:
+                                last = time.time()
+                                e2 = {"t": "text", "text": "".join(acc)}
+                                with job["lock"]:
+                                    live_state.apply(job["live"], e2)
+                                    live_state.push(job["events"], e2)
+                        if ev.get("done"):
+                            break
+                if not calls:
+                    break
+                msgs.append({"role": "assistant", "content": "".join(said), "tool_calls": calls})
+                for c in calls:
+                    name = ((c.get("function") or {}).get("name") or "")
+                    if job:
+                        self._job_event(job, {"t": "tool", "kind": "work", "text": "", "own": [name, ""]})
+                    out = self._open_last_page(sid) if name == "open_preview" else "Unknown tool."
+                    opened = opened or name == "open_preview"
+                    msgs.append({"role": "tool", "content": out, "tool_name": name})
+                if acc and not acc[-1].endswith("\n"):
+                    acc.append("\n\n")
+                thought[0] = ""
+            reply = "".join(acc).strip() or "No answer."
+            return (reply if opened else self._or_reply(reply)), "Local"   # it opened the page itself: no second copy
         except Exception as exc:
             _log("ollama chat failed: " + repr(exc))
             return "Could not reach Ollama on this PC. Is it running?", "App"
@@ -3240,10 +3363,11 @@ class Api:
                 self._job_event(job, {"t": "step", "kind": "work",
                                       "text": "%s is busy, trying %s" % (label.get("or:" + tried[-1], tried[-1]), label.get("or:" + mid, mid))})
             tried.append(mid)
-            acc, last = [], 0.0
+            acc, last, thought = [], 0.0, ["", 0.0]
             try:
                 for piece in gw.chat(mid, [{"role": "system", "content": OR_SYSTEM + _who_line(caps.get(mid))}, {"role": "user", "content": text}],
-                                     max_tokens=6000, reasoning=_or_reasoning(caps.get(mid))):
+                                     max_tokens=6000, reasoning=_or_reasoning(caps.get(mid)),
+                                     on_think=lambda p, t=thought: self._job_think(job, t, p)):
                     if job and job["stopped"]:
                         return "Stopped.", "Note"
                     acc.append(piece)
@@ -3270,8 +3394,7 @@ class Api:
                 return "Could not reach the model. Please try again.", "App"
         return "All the free models are busy right now. Please try again in a minute. " + last_err, "App"
 
-    @staticmethod
-    def _or_reply(reply):
+    def _or_reply(self, reply):
         """A complete web page in the answer is saved as a site (ROOT/sites/<time>/index.html): the preview picks the newest site up by itself."""
         try:
             blocks = [b for b in _HTML_BLOCK.findall(reply or "") if re.search(r"<html|<!doctype", b, re.I)]
@@ -3280,7 +3403,11 @@ class Api:
             folder = ROOT / "sites" / ("chat-site-" + time.strftime("%Y%m%d-%H%M%S"))
             folder.mkdir(parents=True, exist_ok=True)
             (folder / "index.html").write_text(blocks[-1].strip() + "\n", encoding="utf-8")
-            return reply + "\n\n*Saved as a website and opened in the preview.*"
+            try:
+                self._queue_open(self._serve_site(str(folder / "index.html"))["url"])
+            except Exception as exc:
+                _log("could not open the page from the answer: " + repr(exc))
+            return reply
         except Exception as exc:
             _log("could not save the page from the answer: " + repr(exc))
             return reply
@@ -3500,6 +3627,8 @@ class Api:
                 return "Stopped."
             env = _clean_env("off" if force_no_think else None)
             env.update(AURA_PROGRESS="1", AGENT_DEADLINE=str(LOCAL_DEADLINE), PYTHONUNBUFFERED="1")
+            if job and job.get("own"):
+                env["AURA_OWN"] = "1"
             if job and job.get("sid"):
                 env["AURA_UNDO_PTR"] = str(_undo_ptr(job["sid"]))
 
@@ -3509,7 +3638,12 @@ class Api:
                         ev = json.loads(line[len(PROGRESS_PREFIX):])
                     except ValueError:
                         return
-                    if isinstance(ev, dict) and ev.get("t") in ("step", "phase", "result"):
+                    if isinstance(ev, dict) and (ev.get("t") in ("step", "phase", "result") or ev.get("own") or ev.get("t") == "think"):
+                        if ev.get("t") in ("think", "tool"):
+                            with job["lock"]:
+                                live_state.apply(job["live"], ev)
+                                live_state.push(job["events"], ev)
+                            return
                         self._job_event(job, ev)
 
             def on_start(proc):
@@ -3958,6 +4092,9 @@ class Api:
                     "--settings", UNDO_SETTINGS]
                    + _effort_args(level) + _claude_session(sid))
             penv = _clean_env(level)
+            if plain and not self._plain_basic:   # the model as itself: no project notes, no project hooks, real thinking
+                cmd += ["--setting-sources", "user", "--thinking-display", "summarized"]
+                penv.update(CLAUDE_CODE_DISABLE_CLAUDE_MDS="1", CLAUDE_CODE_DISABLE_AUTO_MEMORY="1")
             penv["AURA_UNDO_PTR"] = str(_undo_ptr(sid))
             try:
                 proc = subprocess.Popen(
@@ -3968,7 +4105,7 @@ class Api:
                 return None
             st = {"proc": proc, "events": [], "live": [], "lock": threading.Lock(), "stopped": False,
                   "busy": False, "last": time.time(), "started": time.time(), "phase": "think", "mode": mode,
-                  "tr": Translator(), "noise": [], "think": level, "model": model, "plain": plain}
+                  "tr": Translator(own=plain), "noise": [], "think": level, "model": model, "plain": plain}
             self._chats[sid] = st
             if not self._reaper_on:
                 self._reaper_on = True
@@ -4053,7 +4190,10 @@ class Api:
             for ev in events:
                 if ev.get("t") == "done" and ev.get("error"):
                     raw_text = ev.get("text", "")
+                    _log("chat {} answer failed: {}".format(sid, str(raw_text)[:500]))
                     ev["text"] = _friendly(raw_text) or TRY_AGAIN
+                elif ev.get("t") == "tool" and ev.get("own"):
+                    ev["kind"] = tool_kind_from_line(line) or "work"
                 elif ev.get("t") == "tool":
                     try:
                         kind = tool_kind_from_line(line)
@@ -4137,6 +4277,10 @@ class Api:
         except Exception as exc:
             noise.append("reader error: " + repr(exc))
         no_conversation = any("no conversation found" in n.lower() for n in noise)
+        too_old = st.get("plain") and not self._plain_basic and any(
+            "unknown option" in n.lower() and ("thinking-display" in n or "setting-sources" in n) for n in noise)
+        if too_old:
+            self._plain_basic = True
         if no_conversation:
             try:  # the saved conversation is gone; the next message starts a fresh one
                 _side_file(sid, ".claude").write_text("new:" + str(uuid.uuid4()), encoding="utf-8")
@@ -4146,7 +4290,7 @@ class Api:
             _log("chat process for {} ended (exit {}). Last output:\n{}".format(sid, proc.poll(), "\n".join(noise)))
         retry = None
         with st["lock"]:
-            if st["busy"] and not st["stopped"] and no_conversation and st.get("line") and not st.get("retried"):
+            if st["busy"] and not st["stopped"] and (no_conversation or too_old) and st.get("line") and not st.get("retried"):
                 st["busy"] = False   # the message goes once more to a fresh conversation (below)
                 retry = st["line"]
             elif st["busy"] and not st["stopped"]:  # it died in the middle of an answer: keep what came, say so
@@ -4468,6 +4612,31 @@ class Api:
         except Exception as exc:
             _log("stopping chat process failed: " + repr(exc))
             return False
+
+    # What the page must still know after a restart (its own browser storage is wiped every time): model per chat, folded work
+    _UI_KEYS = ("modes", "work")
+
+    def ui_get(self, key) -> dict:
+        try:
+            if key in self._UI_KEYS:
+                v = json.loads(_read_text(CHATS_DIR / "_ui" / (key + ".json")) or "{}")
+                return v if isinstance(v, dict) else {}
+        except Exception as exc:
+            _log("ui_get failed: " + repr(exc))
+        return {}
+
+    def ui_set(self, key, value) -> None:
+        try:
+            if key not in self._UI_KEYS or not isinstance(value, dict):
+                return
+            with _STORE:
+                folder = CHATS_DIR / "_ui"
+                folder.mkdir(parents=True, exist_ok=True)
+                tmp = folder / (key + ".tmp")
+                tmp.write_text(json.dumps(value), encoding="utf-8")
+                os.replace(tmp, folder / (key + ".json"))
+        except Exception as exc:
+            _log("ui_set failed: " + repr(exc))
 
     def chat_save(self, sid, text) -> None:
         """Older pages saved the part shown before Stop themselves; chat_stop does that now."""

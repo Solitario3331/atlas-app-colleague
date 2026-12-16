@@ -28,9 +28,18 @@ def apply(items, ev) -> None:
             items[-1]["text"] = text
         else:
             items.append({"k": "text", "text": text, "open": True})
+    elif t == "think":
+        text = str(ev.get("text") or "")
+        if items and items[-1].get("k") == "think" and not ev.get("first"):
+            items[-1]["text"] = text
+        else:
+            _close(items)
+            items.append({"k": "think", "text": text})
     elif t in ("tool", "step"):
         _close(items)
         chip = {"k": "chip", "kind": ev.get("kind") or "work", "text": str(ev.get("text") or "")}
+        if ev.get("own"):
+            chip["own"] = ev["own"]
         if isinstance(ev.get("detail"), str) and ev["detail"]:
             chip["detail"] = ev["detail"]
         items.append(chip)
@@ -63,6 +72,10 @@ def push(queue, ev) -> None:
         return
     if ev.get("t") == "text" and queue and queue[-1].get("t") == "text":
         queue[-1] = ev
+    elif ev.get("t") == "draft" and queue and queue[-1].get("t") == "draft":
+        queue[-1] = ev
+    elif ev.get("t") == "think" and not ev.get("first") and queue and queue[-1].get("t") == "think":
+        queue[-1] = dict(ev, first=True) if queue[-1].get("first") else ev
     else:
         queue.append(ev)
     if len(queue) > MAX_QUEUE:

@@ -180,12 +180,23 @@
     });
     return a;
   }
+  function fileChip(path) { // a file on this PC: just its name, click to open it (like Hermes)
+    var b = document.createElement("button"); b.type = "button"; b.className = "file-chip"; b.title = path;
+    b.textContent = path.split(/[\\\/]/).pop();
+    b.addEventListener("click", function () {
+      if (!api) return;
+      api.file_open(path.replace(/\//g, "\\")).then(function (o) {
+        if (o && o.status === "show" && o.url) openInPane(o.url); else if (o && o.status) toast(o.status);
+      }).catch(noop);
+    });
+    return b;
+  }
   function addInline(el, s) {
     var re = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s<>"'`\]]+)/g, last = 0, m, n, t;
     while ((m = re.exec(s))) {
       addText(el, s.slice(last, m.index));
       t = m[0];
-      if (t.charAt(0) === "`") { n = document.createElement("code"); n.textContent = t.slice(1, -1); }
+      if (t.charAt(0) === "`") { n = /^`[A-Za-z]:[\\\/][^*?"<>|`]+\.\w{1,8}`$/.test(t) ? fileChip(t.slice(1, -1)) : document.createElement("code"); if (n.tagName === "CODE") n.textContent = t.slice(1, -1); }
       else if (t.charAt(0) === "*") { n = document.createElement("strong"); n.textContent = t.slice(2, -2); }
       else if (t.charAt(0) === "[") { var k = t.indexOf("]("); n = linkNode(t.slice(1, k), t.slice(k + 2, -1)); }
       else { // bare address: keep sentence punctuation outside the link
@@ -755,6 +766,28 @@
   window.addEventListener("resize", selHide);
 
   /* ---------- messages ---------- */
+  /* Answers glide in at a steady pace (fast replies used to land in big jumps). The text catches up quickly
+     when a lot arrives at once, so it never falls far behind. */
+  function smoothRender(el, text) {
+    text = String(text || ""); el._target = text; el._raw = text;
+    if (calmMotion || document.hidden) { renderRich(el, text); el._raw = text; el._shown = text.length; return; }
+    if (el._anim) return;
+    function step() {
+      if (!el.isConnected) { el._anim = 0; return; }
+      var t = el._target, shown = el._shown || 0;
+      if (shown > t.length) shown = 0;
+      var rem = t.length - shown;
+      if (rem <= 0) { el._anim = 0; var q = el._after || []; el._after = []; q.forEach(function (f) { f(); }); return; }
+      shown = Math.min(t.length, shown + Math.max(2, Math.ceil(rem / 9)));
+      el._shown = shown;
+      renderRich(el, t.slice(0, shown)); el._raw = t;
+      var lp = el.querySelectorAll(".code pre"); if (lp.length) lp[lp.length - 1].scrollTop = 1e9;
+      followAnswer(el);
+      el._anim = requestAnimationFrame(step);
+    }
+    el._anim = requestAnimationFrame(step);
+  }
+  function whenRendered(el, f) { if (el && el._anim) (el._after = el._after || []).push(f); else f(); }
   function addBubble(role, text, kind) {
     var wrap = document.createElement("div");
     wrap.className = "msg " + role;
@@ -802,11 +835,14 @@
     big:    { seq: true,  words: ["Planning", "Splitting the job", "Building the pieces", "Testing the pieces", "Connecting everything", "Checking the result"] },
     polish: { seq: true,  words: ["Reviewing", "Looking for rough edges", "Polishing", "Refining the details", "Final checks"] },
     wait:   { seq: false, words: ["Waiting for the other chat"] },
+    using:  { seq: false, words: ["Using"] },
     stop:   { seq: true,  words: ["Stopping"] }
   };
   var CHIP_PREFIX = "";
   var CHIP = { read: "Read files", search: "Searched", edit: "Edited files", run: "Ran a command", work: "Completed a task",
                build: "Built and tested", web: "Looked something up", plan: "Planned the steps" };
+
+  function ownMode() { return mode !== "atlas" && mode !== "polish" && mode !== "big"; } // every model except Atlas is shown as itself
 
   /* Creates the status line at the bottom of the chat. Returns { el, phase(p), stop() }.
      sinceMs: how long the work has already been running (when coming back to a chat that is still working). */
@@ -816,6 +852,8 @@
     w.className = "working";
     w.setAttribute("role", "status");
     var g = document.createElement("span"); g.className = "st-glyph ld"; g.setAttribute("aria-hidden", "true");
+    var isOwn = ownMode();
+    if (isOwn) w.classList.add("own");
     var stopLoader = window.auraLoader ? window.auraLoader(g) : null;
     if (!stopLoader) g.textContent = GLYPHS[4];
     var v = document.createElement("span"); v.className = "st-verb";
@@ -831,8 +869,17 @@
       if (list.seq) { idx = Math.min(idx + 1, list.words.length - 1); word = list.words[idx]; }
       else { do { word = list.words[Math.floor(Math.random() * list.words.length)]; } while (word === last && list.words.length > 1); }
       if (cur === "think" && thinkIsOff()) word = "Working";
+      if (isOwn) word = ownWord();
       last = word; v.textContent = word + "…";
       nextWord = Date.now() + 3200 + Math.random() * 1200;
+    }
+    var started = false;
+    function ownWord() {
+      if (cur === "stop") return "Stopping";
+      if (cur === "using") return "Using";
+      if (cur === "write") return "Writing";
+      if (cur === "think") { if (started) return "Thinking"; var ml = $("modeLabel"); return "Waiting for " + (ml ? ml.textContent.replace(/^Claude /, "").trim() : "the model"); }
+      return "Reviewing tool output";
     }
     function meta() {
       var s = Math.floor((Date.now() - t0) / 1000);
@@ -849,7 +896,7 @@
     }, calmMotion ? 1000 : 140);
     return {
       el: w,
-      phase: function (p) { if (p === "act") p = "work"; if (p !== cur && STATUS[p]) { cur = p; idx = -1; fixed = ""; pick(); } },
+      phase: function (p) { if (p === "act") p = "work"; if (p !== cur && STATUS[p]) { if (p !== "think") started = true; cur = p; idx = -1; fixed = ""; pick(); } },
       say: function (text) { fixed = String(text || ""); pick(); },
       stop: function () { clearInterval(timer); if (stopLoader) stopLoader(); w.remove(); }
     };
@@ -894,7 +941,7 @@
     var t0 = Date.now() - (sinceMs || 0);
     function secs() { return Math.floor((Date.now() - t0) / 1000); }
     function paint() {
-      var txt = showStep ? latest : ((cur === "think" && thinkIsOff()) ? "Working" : (cur === "think" ? pgVerb() : PG_PHASE[cur])) + "…";
+      var txt = showStep ? latest : ((cur === "think" && thinkIsOff()) ? "Working" : (cur === "think" && !ownMode() ? pgVerb() : PG_PHASE[cur])) + "…";
       if (t.textContent !== txt) t.textContent = txt;
     }
     function meta() {
@@ -1341,6 +1388,7 @@
     histClose(true);
     if (view) view.detach();
     currentId = id;
+    modeFor(id);
     sideSwitch(id);
     messagesEl.textContent = "";
     messagesEl.classList.add("loading"); // no front-page flash while the chat loads
@@ -1350,6 +1398,7 @@
       if (currentId !== id) return;
       if (!data || data.error) { addBubble("assistant", "This chat could not be opened.", "error"); return; }
       (data.messages || []).forEach(showStored);
+      workRestore(id);
       if (data.run) attachRun(id, data.run).start(); else setRunning(id, false);
       qPaint();
       scrollDown(true);
@@ -1523,7 +1572,7 @@
       });
       if (!picked && q) MODES.forEach(function (m) { if (!picked && m.label.toLowerCase().indexOf(q) >= 0) picked = m; });
       if (!picked) { toast("Pick a model from the list under the box, or type /mode fable, opus, sonnet, haiku or part of a model name."); return; }
-      setMode(picked); toast("Model: " + picked.label + ".");
+      setMode(picked); if (!window.atlasCloud) keepMode(currentId, picked.id); toast("Model: " + picked.label + ".");
     },
     effort: function (arg) {
       var lv = String(arg).toLowerCase().replace(/[\s-]+/g, ""); if (lv === "xhigh" || lv === "extra" || lv === "extrahigh") lv = "high";
@@ -1919,20 +1968,155 @@
     });
     row.appendChild(b); messagesEl.appendChild(row);
   }
+  /* ---------- a model working, shown like Hermes: tight rows while it works, folded into "Worked for 45s" after ---------- */
+  var OWN_VERB = { Write: ["Writing", "Wrote"], Edit: ["Editing", "Edited"], MultiEdit: ["Editing", "Edited"], Read: ["Reading", "Read"], read_file: ["Reading", "Read"],
+    Bash: ["Running command", "Ran command"], PowerShell: ["Running command", "Ran command"], run_powershell: ["Running command", "Ran command"],
+    WebSearch: ["Searching the web", "Searched the web"], WebFetch: ["Reading page", "Read page"], Grep: ["Searching files", "Searched files"], Glob: ["Searching files", "Searched files"],
+    Skill: ["Loading skill", "Loaded skill"], open_preview: ["Opening preview", "Opened preview"], Task: ["Delegating", "Delegated"], Agent: ["Delegating", "Delegated"] };
+  function fmtDur(s) { return s < 60 ? s + "s" : Math.floor(s / 60) + "m " + (s % 60) + "s"; }
+  function workFold() {
+    var root = document.createElement("div"); root.className = "hw live";
+    var head = document.createElement("button"); head.type = "button"; head.className = "hw-head"; head.hidden = true;
+    var body = document.createElement("div"); body.className = "hw-body";
+    root.appendChild(head); root.appendChild(body);
+    head.addEventListener("click", function () { body.hidden = !body.hidden; root.classList.toggle("open", !body.hidden); });
+    var items = [], live = null, timer = 0;
+    function span(cls, text) { var e = document.createElement("span"); e.className = cls; e.textContent = text || ""; return e; }
+    function row(cls, label, hint, text, code) {
+      var d = document.createElement(text ? "details" : "div"); d.className = "hw-row " + cls;
+      var sm = document.createElement(text ? "summary" : "div"); sm.className = "hw-line";
+      sm.appendChild(span("hw-l", label)); sm.appendChild(span("hw-h", hint)); sm.appendChild(span("hw-t", ""));
+      d.appendChild(sm);
+      if (text) { var b = document.createElement(code ? "pre" : "div"); b.className = code ? "hw-code" : "hw-text"; b.textContent = text; d.appendChild(b); }
+      body.appendChild(d); return d;
+    }
+    function q(el, c) { return el.querySelector("." + c); }
+    function snippet(t) { return String(t || "").replace(/[*#`]/g, "").replace(/\s+/g, " ").trim().slice(0, 220); }
+    function end() {
+      if (!live) return;
+      var it = live.it, s = live.t0 ? Math.round((Date.now() - live.t0) / 1000) : 0; it.secs = s;
+      live.el.classList.remove("live");
+      if (it.k === "think") q(live.el, "hw-l").textContent = !live.t0 ? "Thought" : s < 2 ? "Thought briefly" : "Thought for " + fmtDur(s);
+      else { q(live.el, "hw-l").textContent = live.verb[1]; if (live.el.open) live.el.open = false; }
+      q(live.el, "hw-t").textContent = it.k !== "think" && s ? fmtDur(s) : "";
+      clearInterval(timer); live = null;
+    }
+    function begin(el, it, verb, old) {
+      live = { el: el, it: it, verb: verb, t0: old ? 0 : Date.now() };
+      el.classList.add("live");
+      timer = setInterval(function () { if (live && live.t0) q(live.el, "hw-t").textContent = fmtDur(Math.round((Date.now() - live.t0) / 1000)); }, 1000);
+    }
+    var api_ = {
+      root: root, items: items, end: end,
+      think: function (e, old) {
+        if (!live || live.it.k !== "think" || e.first) {
+          end();
+          var it = { k: "think", text: "" }; items.push(it);
+          begin(row("own-think", "Thinking", "", " ", false), it, null, old);
+        }
+        live.it.text = String(e.text || "");
+        q(live.el, "hw-h").textContent = snippet(live.it.text);
+        q(live.el, "hw-text").textContent = live.it.text;
+      },
+      draft: function (e) {
+        if (!live || !live.it.draft) {
+          end();
+          var d = row("own-step", "Writing", "", " ", true); d.open = true;
+          begin(d, { draft: true }, ["Writing", "Wrote"], false);
+        }
+        q(live.el, "hw-h").textContent = e.name || "";
+        var pre = q(live.el, "hw-code"); pre.textContent = e.text || ""; pre.scrollTop = pre.scrollHeight;
+      },
+      step: function (own, old) {
+        if (live && live.it.draft) { clearInterval(timer); live.el.remove(); live = null; }
+        end();
+        var name = String(own[0]), verb = OWN_VERB[name], arg = String(own[1] || "");
+        if (/open_preview\.py/.test(arg)) { verb = ["Opening preview", "Opened preview"]; arg = ""; }
+        if (!verb) { var nice = name.replace(/^mcp__.*__/, "").replace(/_/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2"); nice = nice.charAt(0).toUpperCase() + nice.slice(1); verb = [nice, nice]; }
+        var it = { k: "step", own: own }; items.push(it);
+        var txt = String(own[2] || ""), d = row("own-step", verb[0], arg, txt, true);
+        if (txt && !old && /^(Write|Edit|MultiEdit)$/.test(name)) d.open = true;
+        begin(d, it, verb, old);
+      },
+      text: function (t) {
+        end(); items.push({ k: "text", text: t });
+        var d = document.createElement("div"); d.className = "hw-say"; renderRich(d, t); body.appendChild(d);
+      },
+      settle: function (secs) {
+        if (live && live.it.draft) { clearInterval(timer); live.el.remove(); live = null; }
+        end();
+        root.classList.remove("live"); body.hidden = true; head.hidden = false;
+        head.textContent = secs ? "Worked for " + fmtDur(secs) : "Worked";
+      }
+    };
+    return api_;
+  }
+  function fileCards(bubble, items) { // the files it made: name, open folder, open preview
+    if (!bubble || bubble.querySelector(".file-card")) return;
+    var seen = {}, paths = [];
+    items.forEach(function (it) { var p = it.own && it.own[3]; if (p && !seen[p]) { seen[p] = 1; paths.push(p); } });
+    var ref = bubble.firstElementChild;
+    paths.slice(0, 3).forEach(function (p) {
+      var c = document.createElement("div"); c.className = "file-card";
+      c.innerHTML = FILE_ICON; var n = document.createElement("span"); n.className = "fc-name"; n.textContent = p.split(/[\\\/]/).pop(); n.title = p; c.appendChild(n);
+      function btn(label, fn) { var b = document.createElement("button"); b.type = "button"; b.textContent = label; b.addEventListener("click", fn); c.appendChild(b); }
+      var full = p.replace(/\//g, "\\");
+      btn("Open containing folder", function () { if (api) api.file_reveal(full).catch(noop); });
+      btn(/\.html?$/i.test(p) ? "Open preview" : "Open", function () {
+        if (!api) return;
+        api.file_open(full).then(function (o) { if (o && o.status === "show" && o.url) openInPane(o.url); else if (o && o.status) toast(o.status); }).catch(noop);
+      });
+      if (ref) { ref.after(c); ref = c; } else bubble.appendChild(c);
+    });
+  }
+  var workStore = {};
+  try { workStore = JSON.parse(localStorage.getItem("auraWork") || "{}") || {}; } catch (e) { workStore = {}; }
+  function workSave(sid, turn, secs, items) {
+    var c = workStore[sid] || {}; delete workStore[sid]; workStore[sid] = c;
+    c[turn] = { secs: secs, items: items.map(function (it) {
+      return it.own ? { own: [it.own[0], it.own[1], String(it.own[2] || "").slice(0, 1500), it.own[3] || ""], secs: it.secs } : { k: it.k, text: String(it.text || "").slice(0, 2500), secs: it.secs };
+    }) };
+    var ks = Object.keys(workStore);
+    while (ks.length > 1 && (ks.length > 80 || JSON.stringify(workStore).length > 2500000)) delete workStore[ks.shift()];
+    try { localStorage.setItem("auraWork", JSON.stringify(workStore)); } catch (e) { /* ignore */ }
+    if (api && api.ui_set) api.ui_set("work", workStore).catch(noop);
+  }
+  function workRestore(sid) { // coming back to a chat: the folded work and the file cards are still there
+    var c = workStore[sid]; if (!c) return;
+    var users = messagesEl.querySelectorAll(".msg.user");
+    Object.keys(c).forEach(function (k) {
+      var u = users[+k]; if (!u) return;
+      var w = workFold();
+      (c[k].items || []).forEach(function (it) {
+        if (it.own) w.step(it.own, true); else if (it.k === "think") w.think({ first: true, text: it.text }, true); else w.text(it.text);
+      });
+      w.settle(c[k].secs);
+      [].forEach.call(w.root.querySelectorAll(".own-think .hw-l"), function (l, i) {
+        var t = (c[k].items || []).filter(function (x) { return x.k === "think"; })[i];
+        if (t && t.secs) l.textContent = t.secs < 2 ? "Thought briefly" : "Thought for " + fmtDur(t.secs);
+      });
+      u.after(w.root);
+      var n = w.root.nextElementSibling;
+      while (n && !(n.classList.contains("msg"))) n = n.nextElementSibling;
+      if (n && n.classList.contains("assistant")) fileCards(n.querySelector(".bubble"), c[k].items || []);
+    });
+  }
   function attachRun(sid, run) {
     if (view) view.detach();
     var kind = run.kind === "aura" ? "aura" : "job", finished = false, timer = 0, delay = 80;
     var cur = null, pending = null, raf = 0, stopAsked = 0, elapsed = Math.max(0, +run.elapsed || 0);
-    var st = kind === "job" ? startProgress(run.phase || "think", elapsed * 1000) : startStatus(run.phase || "think", elapsed * 1000);
+    var own = ownMode(), runT0 = Date.now() - elapsed * 1000;
+    var st = kind === "job" && !own ? startProgress(run.phase || "think", elapsed * 1000) : startStatus(run.phase || "think", elapsed * 1000);
     var stopWatch = watchSites(Date.now() / 1000 - 1 - elapsed);
     var v = { sid: sid, kind: kind, live: false, lost: 0 };
     function flush() {
       raf = 0;
-      if (pending) { renderRich(pending.el, pending.text); followAnswer(pending.el); }
+      if (pending) smoothRender(pending.el, pending.text);
       pending = null;
     }
     function turnAnchor() { var u = messagesEl.querySelectorAll(".msg.user"); return u.length ? u[u.length - 1] : null; }
     function keepStatusLast() { // the activity block sits at the TOP of the turn: right under your message, above the answer
+      if (own) { if (!finished && messagesEl.lastElementChild !== st.el) messagesEl.appendChild(st.el); scrollDown(); return; } // a model as itself: the line stays where it is working
       var a = turnAnchor();
       if (a ? a.nextElementSibling !== st.el : messagesEl.firstElementChild !== st.el) {
         var sc = dt ? dt.getScroll() : 0;
@@ -1949,10 +2133,52 @@
     }
     function dtResult(out) { if (dt && out) dt.result(out); }
     function newBubble() { cur = addBubble("assistant", ""); keepStatusLast(); }
-    function chip(it) { dtAdd(it); if (kind === "job") { st.step(it); return; } if (st.say && it.text && !PG_FILLER.test(it.text)) st.say(it.text); cur = null; }
+    var hw = null; // the work of a model shown as itself (thinking, steps, what it said in between)
+    function work() {
+      if (!hw) {
+        hw = workFold();
+        var a = turnAnchor(); if (a) a.after(hw.root); else messagesEl.appendChild(hw.root);
+      }
+      // anything it already said was not the final answer: it goes into the work
+      var n = hw.root.nextElementSibling;
+      while (n) {
+        var nx = n.nextElementSibling;
+        if (n.classList.contains("msg") && n.classList.contains("assistant")) {
+          var bb = n.querySelector(".bubble");
+          if (pending && bb === pending.el) { if (raf) cancelAnimationFrame(raf); flush(); }
+          var said = bb ? (bb._raw || bb.textContent) : "";
+          if (said && said.trim()) hw.text(said);
+          n.remove();
+        }
+        n = nx;
+      }
+      cur = null;
+      return hw;
+    }
+    function think(e, old) { work().think(e, old); keepStatusLast(); }
+    function ownStep(it) { work().step(it.own, !!it.old); }
+    function endThink() { if (hw) hw.end(); }
+    function settleWork(ok) {
+      if (!hw) return;
+      var a = turnAnchor(), ans = null, n = hw.root.nextElementSibling;
+      while (n) { if (n.classList.contains("msg") && n.classList.contains("assistant")) ans = n.querySelector(".bubble"); n = n.nextElementSibling; }
+      if (!ans && ok) { // it said its answer first and used a tool last
+        for (var i = hw.items.length - 1; i >= 0; i--) if (hw.items[i].k === "text") {
+          ans = addBubble("assistant", hw.items[i].text); hw.items.splice(i, 1);
+          var says = hw.root.querySelectorAll(".hw-say"); if (says.length) says[says.length - 1].remove();
+          break;
+        }
+      }
+      var secs = Math.round((Date.now() - runT0) / 1000);
+      hw.settle(secs);
+      if (ans) { var its = hw.items; whenRendered(ans, function () { fileCards(ans, its); }); }
+      if (a && sid === currentId) workSave(sid, messagesEl.querySelectorAll(".msg.user").length - 1, secs, hw.items);
+    }
+    function chip(it) { if (it.own) { ownStep(it); keepStatusLast(); return; } dtAdd(it); if (kind === "job" && st.step) { st.step(it); return; } if (st.say && it.text && !PG_FILLER.test(it.text)) st.say(it.text); cur = null; }
     function close(keepRunning) {
       if (finished) return false;
       finished = true; v.live = false;
+      endThink();
       clearTimeout(timer);
       if (raf) { cancelAnimationFrame(raf); flush(); }
       st.stop(); stopWatch();
@@ -1964,16 +2190,18 @@
       if (finished) return;
       if (raf) { cancelAnimationFrame(raf); flush(); } // draw the last text first
       if (cur && !cur.textContent.trim() && cur.parentNode) cur.parentNode.remove(); // never leave an empty bubble
+      if (kind === "aura") settleWork(e.t === "done" && !e.error && !e.note);
       // a job that streamed its answer (OpenRouter models) already shows it: put the final text into THAT bubble, do not add a second one
       var streamed = !!(kind === "job" && cur && cur.parentNode && cur.textContent.trim() && e.t === "done" && !e.error && !e.note && e.text);
-      if (streamed) renderRich(cur, e.text);
-      if (kind === "job") st.settle(); // the progress block stays as one quiet summary line above the answer
+      if (streamed) smoothRender(cur, e.text);
+      if (kind === "job" && st.settle) st.settle(); // the progress block stays as one quiet summary line above the answer
       var keepDt = (kind === "aura" && dt && dt.count()) ? dt.detach() : null; // Atlas mode: the log stays under the answer
       close(false);
       if (e.t === "closed") addBubble("assistant", "Atlas stopped unexpectedly. Please send your message again.", "error");
       else if (e.note) addBubble("assistant", e.text || "Stopped.", "note");
       else if (e.error) addBubble("assistant", e.text || "Something went wrong. Please try again.", "error");
-      else if (kind === "job" && !streamed) addBubble("assistant", e.text || "No answer.");
+      else if (kind === "job" && !streamed) smoothRender(addBubble("assistant", ""), e.text || "No answer.");
+      if (kind === "job") settleWork(!e.error && !e.note);
       if (keepDt) { var ua = turnAnchor(); if (ua) ua.after(keepDt); else messagesEl.insertBefore(keepDt, messagesEl.firstChild); }
       if (kind === "aura") bgWatchAdd(sid); // a background job may still run: watch for Atlas's reaction
       if (e.undo && !e.error && e.t === "done") addUndo(sid, e.undo);
@@ -1987,14 +2215,16 @@
     }
     function handle(e) {
       if (e.t === "new_bubble") newBubble();
+      else if (e.t === "think") { st.phase("think"); think(e, false); }
+      else if (e.t === "draft") { work().draft(e); keepStatusLast(); }
       else if (e.t === "text") {
-        st.phase("write");
+        endThink(); st.phase("write");
         if (!cur) newBubble();
         pending = { el: cur, text: e.text || "" };
         if (!raf) raf = requestAnimationFrame(flush);
       } else if (e.t === "tool" || e.t === "step") { st.phase(e.kind || "work"); chip(e); keepStatusLast(); }
       else if (e.t === "result") dtResult(e.out);
-      else if (e.t === "phase") { if (!stopAsked) st.phase(e.kind || "think"); }
+      else if (e.t === "phase") { if (!stopAsked) { if (e.kind === "using") endThink(); st.phase(e.kind || "think"); } }
       else if (e.t === "done" || e.t === "closed") { finish(e); return true; }
       return false;
     }
@@ -2012,7 +2242,7 @@
         timer = setTimeout(poll, delay);
       }).catch(function () { if (!finished) timer = setTimeout(poll, 600); });
     }
-    (run.items || []).forEach(function (it) { if (it.k === "text") cur = addBubble("assistant", it.text || ""); else { chip(it); if (it.out) dtResult(it.out); } });
+    (run.items || []).forEach(function (it) { if (it.k === "think") think({ first: true, text: it.text }, true); else if (it.k === "text") cur = addBubble("assistant", it.text || ""); else { chip(it); if (it.out) dtResult(it.out); } });
     keepStatusLast();
     v.start = function () { if (!finished && !v.live) { v.live = true; poll(); } return v; };
     v.stopped = function () { return !!stopAsked; };
@@ -2462,8 +2692,9 @@
   /* Atlas mode streams from the chat's own background process; the other modes run as a background job.
      Either way the answer is saved into THIS chat, even if you switch to another one meanwhile. */
   function startWork(sid, m, text, images, now) {
+    if (!window.atlasCloud) keepMode(sid, m);
     pushThink();
-    var v = attachRun(sid, { kind: (m === "atlas" || m === "claude" || m === "auto") ? "aura" : "job", elapsed: 0, items: [],
+    var v = attachRun(sid, { kind: isChatMode(m) ? "aura" : "job", elapsed: 0, items: [],
                              phase: m === "polish" ? "polish" : (images.length ? "look" : "think") });
     var imgs = images.length ? images : null;
     (isChatMode(m) ? api.chat_send(sid, text, imgs, m, !!now) : api.job_start(sid, text, m, imgs, !!now)).then(function (r) {
@@ -2482,9 +2713,10 @@
   try { var tl0 = localStorage.getItem("auraEffort"); if (tl0 === "xhigh") tl0 = "high"; if (THINK_STEPS.indexOf(tl0) >= 0) thinkLevel = tl0; } catch (e) {}
   try { thinkOn = localStorage.getItem("auraThinkOn") !== "0"; } catch (e) {}
   function orCap(k) { var p = document.querySelector('#pills .pill[data-id="' + String(mode).replace(/"/g, "") + '"]'); return !!(p && p.dataset[k]); } // what this OpenRouter model really supports
-  function effortLocked() { return mode === "auto" || mode === "qwen" || mode === "polish" || isOlMode(mode) || (isOrMode(mode) && !orCap("effort")); } // Haiku and the local model have no effort levels; OpenRouter models only if they list it
-  function thinkLocked() { return mode === "auto" || mode === "polish" || isOlMode(mode) || (isOrMode(mode) && !orCap("think")); }                       // Haiku never thinks, Polish always thinks; OpenRouter models only if they can reason
-  function thinkIsOff() { return mode === "auto" || (isOrMode(mode) && !orCap("think")) || (mode !== "polish" && !thinkOn && !thinkLocked()); }
+  function threeLv() { return isOrMode(mode) || isOlMode(mode); }   // OpenRouter / installed local models take low / medium / high
+  function effortLocked() { return mode === "auto" || mode === "qwen" || mode === "polish" || (isOlMode(mode) && !orCap("think")) || (isOrMode(mode) && !orCap("effort")); } // Haiku and the local model have no effort levels; OpenRouter models only if they list it
+  function thinkLocked() { return mode === "auto" || mode === "polish" || ((isOlMode(mode) || isOrMode(mode)) && !orCap("think")); }                       // Haiku never thinks, Polish always thinks; OpenRouter models only if they can reason
+  function thinkIsOff() { return mode === "auto" || ((isOrMode(mode) || isOlMode(mode)) && !orCap("think")) || (mode !== "polish" && !thinkOn && !thinkLocked()); }
   function paintThink() {
     var b = $("thinkBtn"); if (!b) return;
     var all = effortLocked() && thinkLocked();
@@ -2492,7 +2724,7 @@
     if (mode === "polish") { lbl = "Effort"; txt = "High"; }
     else if (all) { lbl = "Effort"; txt = "Auto"; }
     else if (effortLocked()) { lbl = "Thinking"; txt = thinkOn ? "Thinking" : "Thinking off"; }       // only the switch (local model, or an OpenRouter model that reasons but has no levels)
-    else { lbl = "Effort"; txt = (isOrMode(mode) ? ORLV[thinkLevel] : EFFORT_NAME[thinkLevel]) + (thinkOn || thinkLocked() ? "" : " \u00b7 off"); }
+    else { lbl = "Effort"; txt = (threeLv() ? ORLV[thinkLevel] : EFFORT_NAME[thinkLevel]) + (thinkOn || thinkLocked() ? "" : " \u00b7 off"); }
     b.innerHTML = '<span class="tk-v">' + txt + '</span>' + (all ? "" : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>');
     b.setAttribute("aria-label", lbl + ": " + txt + (all ? "" : ". Click to change."));
     b.classList.toggle("on", !all);
@@ -2524,10 +2756,10 @@
     }
     if (!effortLocked()) {
       var hd = document.createElement("div"); hd.className = "mode-group"; hd.textContent = "Effort"; m.appendChild(hd);
-      (isOrMode(mode) ? ["low", "medium", "high"] : THINK_STEPS).forEach(function (k) {
+      (threeLv() ? ["low", "medium", "high"] : THINK_STEPS).forEach(function (k) {
         var it = document.createElement("button");
         it.type = "button"; it.className = "mode-item"; it.setAttribute("role", "menuitemradio");
-        it.setAttribute("aria-checked", (isOrMode(mode) ? ORLV[thinkLevel] === EFFORT_NAME[k] : k === thinkLevel) ? "true" : "false");
+        it.setAttribute("aria-checked", (threeLv() ? ORLV[thinkLevel] === EFFORT_NAME[k] : k === thinkLevel) ? "true" : "false");
         it.innerHTML = '<span><b>' + EFFORT_NAME[k] + '</b><small>' + EFFORT_DESC[k] + '</small></span>' + CHECK;
         it.addEventListener("click", function () {
           thinkLevel = k;
@@ -2568,10 +2800,30 @@
       b.dataset.prov = m.prov || (m.group === G_CLAUDE ? "Anthropic" : m.group === G_PC ? "Local" : m.group === "Atlas" ? "Atlas" : "");
       b.dataset.think = m.think ? "1" : ""; b.dataset.effort = m.effort ? "1" : "";
       b.setAttribute("aria-pressed", m.id === mode ? "true" : "false");
-      b.addEventListener("click", function () { setMode(m); });
+      b.addEventListener("click", function () { setMode(m); if (!window.atlasCloud) keepMode(currentId, m.id); });
       wrap.appendChild(b);
     });
     $("pillHint").textContent = MODES[0].tip;
+  }
+  /* each chat remembers the model used in it, and Atlas opens with the last one */
+  var chatModes = {}, lastMode = "";
+  try { chatModes = JSON.parse(localStorage.getItem("auraChatModes") || "{}") || {}; lastMode = localStorage.getItem("auraLastMode") || ""; } catch (e) { chatModes = {}; }
+  function keepMode(sid, id) {
+    lastMode = id;
+    if (sid) { delete chatModes[sid]; chatModes[sid] = id; var ks = Object.keys(chatModes); if (ks.length > 500) delete chatModes[ks[0]]; }
+    try { localStorage.setItem("auraLastMode", id); localStorage.setItem("auraChatModes", JSON.stringify(chatModes)); } catch (e) { /* ignore */ }
+    if (api && api.ui_set) api.ui_set("modes", { last: id, chats: chatModes }).catch(noop);
+  }
+  function uiRestore() { // what was saved before the app was closed
+    if (!api.ui_get) return Promise.resolve();
+    return Promise.all([api.ui_get("modes"), api.ui_get("work")]).then(function (r) {
+      if (r[0] && r[0].last) { lastMode = r[0].last; chatModes = r[0].chats || {}; }
+      if (r[1] && Object.keys(r[1]).length) workStore = r[1];
+    }).catch(noop);
+  }
+  function modeFor(sid) {
+    var want = chatModes[sid] || lastMode; if (!want || want === mode || window.atlasCloud) return;
+    var m = MODES.filter(function (x) { return x.id === want; })[0]; if (m) setMode(m);
   }
   function setMode(m) {
     if (window.atlasCloud && m && m.id !== "claude") { toast("This copy of Atlas has only the Atlas mode."); return; }
@@ -2798,6 +3050,7 @@
   function projectBase() { return showingSite() ? (lastSite && lastSite.path) : devRoot; }
   function projectLabel() { var b = projectBase(); return b ? (showingSite() ? String(b).replace(/[\\/][^\\/]*$/, "") : b) : (showingApp() ? curUrl : "the site"); }
   function navigate(u, push) {
+    if (window.__pvConsoleReset) window.__pvConsoleReset();
     ensureBrowserTab();
     u = unwrapBing(u);
     if (window.noteVisit) window.noteVisit(u);
@@ -2917,6 +3170,7 @@
     pane.style.setProperty("--dev-h", h + "px");
     var cap = $("pvCap");
     if (cap) cap.textContent = DEV_NAME[pane.dataset.dev] + (land ? " (landscape)" : "") + "  ·  " + w + " × " + h + "  ·  " + Math.round(s * 100) + "%";
+    var ps = $("pdbSize"); if (ps) ps.textContent = w + " × " + h;
   }
   var fitQueued = false; // resize + ResizeObserver both fire while dragging: measure once per frame
   function fitSoon() { if (fitQueued) return; fitQueued = true; requestAnimationFrame(function () { fitQueued = false; fitDevice(); }); }
@@ -2927,7 +3181,7 @@
     if (pane.dataset.dev !== d) devPop();
     pane.dataset.dev = d;
     fitDevice();
-    Array.prototype.forEach.call(pane.querySelectorAll(".ps-dev button"), function (b) {
+    Array.prototype.forEach.call(pane.querySelectorAll(".ps-dev button, .pdb-seg button"), function (b) {
       var on = b.dataset.dev === d; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on ? "true" : "false");
     });
   }
@@ -3207,6 +3461,97 @@
     }
   }
   buildSiteBar();
+
+  /* ---------- one compact toolbar (like Hermes): back, forward, reload, address, Preview/Code, Annotate, ... ---------- */
+  (function compactBar() {
+    var bar = pane.querySelector(".pv-bar"), addr = $("pvAddr");
+    var wrap = document.createElement("div"); wrap.className = "pv-addrw";
+    addr.parentNode.insertBefore(wrap, addr); wrap.appendChild(addr);
+    var cp = document.createElement("button"); cp.type = "button"; cp.className = "pv-copy"; cp.title = "Copy address"; cp.setAttribute("aria-label", "Copy address");
+    cp.innerHTML = ICON_COPY; wrap.appendChild(cp);
+    cp.addEventListener("click", function () { copyAddr(); cp.innerHTML = ICON_OK; setTimeout(function () { cp.innerHTML = ICON_COPY; }, 1400); });
+    bar.appendChild(pane.querySelector(".pv-site .ps-view"));
+    var note = $("psNote"); note.querySelector("span").remove(); note.title = "Annotate"; note.setAttribute("aria-label", "Annotate"); bar.appendChild(note);
+    var more = document.createElement("button"); more.type = "button"; more.id = "pvMore"; more.title = "More"; more.setAttribute("aria-label", "More"); more.setAttribute("aria-haspopup", "menu");
+    more.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/></svg><i class="pv-dot" hidden></i>';
+    bar.appendChild(more);
+    more.addEventListener("click", function (e) { e.stopPropagation(); moreMenu(); });
+    /* phone / tablet: only after you pick them in the menu; a small floating bar to rotate or go back */
+    var db = document.createElement("div"); db.id = "pvDevBar"; db.setAttribute("role", "toolbar"); db.setAttribute("aria-label", "Screen size");
+    db.innerHTML = '<div class="pdb-seg"><button type="button" data-dev="phone">Phone</button><button type="button" data-dev="tablet">Tablet</button></div>' +
+      '<span class="pdb-size" id="pdbSize"></span>' +
+      '<button type="button" class="pdb-ic" id="pdbRot" title="Rotate" aria-label="Rotate"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v4.5h-4.5"/></svg></button>' +
+      '<button type="button" class="pdb-ic" id="pdbX" title="Back to full size" aria-label="Back to full size"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button>';
+    pane.querySelector(".pv-body").appendChild(db);
+    [].forEach.call(db.querySelectorAll(".pdb-seg button"), function (b) { b.addEventListener("click", function () { setDevice(b.dataset.dev); }); });
+    db.querySelector("#pdbRot").addEventListener("click", function () { $("psRot").click(); });
+    db.querySelector("#pdbX").addEventListener("click", function () { setDevice("desktop"); });
+    /* console of the previewed page */
+    var con = document.createElement("div"); con.id = "pvCon"; con.hidden = true;
+    con.innerHTML = '<div class="pcn-bar"><b>Console</b><span class="pcn-n" id="pcnN"></span><span class="ps-fill"></span><button type="button" id="pcnClear">Clear</button>' +
+      '<button type="button" class="pdb-ic" id="pcnX" title="Close console" aria-label="Close console"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button></div><div class="pcn-list" id="pcnList" role="log"></div>';
+    pane.appendChild(con);
+    var logs = [];
+    function paintCon() {
+      var list = $("pcnList"); list.innerHTML = "";
+      if (!logs.length) { var e = document.createElement("div"); e.className = "pcn-empty"; e.textContent = isLocalUrl(curUrl) || showingSite() ? "No messages yet." : "The console shows messages from your own sites and apps."; list.appendChild(e); }
+      logs.forEach(function (l) { var r = document.createElement("div"); r.className = "pcn-row " + l.lv; r.textContent = l.msg; list.appendChild(r); });
+      list.scrollTop = list.scrollHeight;
+      var errs = logs.filter(function (l) { return l.lv === "error"; }).length;
+      $("pcnN").textContent = errs ? errs + (errs === 1 ? " error" : " errors") : "";
+      more.querySelector(".pv-dot").hidden = !errs || !con.hidden;
+    }
+    window.addEventListener("message", function (e) {
+      var d = e.data || {}; if (d.aura !== "console" || e.source !== frame.contentWindow) return;
+      logs.push({ lv: String(d.lv || "log"), msg: String(d.msg || "") }); if (logs.length > 300) logs.shift();
+      if (!con.hidden || d.lv === "error") paintCon();
+    });
+    $("pcnClear").addEventListener("click", function () { logs = []; paintCon(); });
+    $("pcnX").addEventListener("click", function () { con.hidden = true; pane.classList.remove("con-open"); paintCon(); });
+    window.__pvConsole = function () { con.hidden = !con.hidden; pane.classList.toggle("con-open", !con.hidden); paintCon(); };
+    window.__pvConsoleReset = function () { logs = []; if (!con.hidden) paintCon(); else more.querySelector(".pv-dot").hidden = true; };
+  })();
+  function copyAddr() { var u = curUrl ? cleanUrl(curUrl) : ""; if (!u) { toast("No page open."); return; } copyText(u).then(function () { toast("Address copied."); }); }
+  function closeMore() { var m = $("pvMoreMenu"); if (m) m.remove(); }
+  function moreMenu() {
+    if ($("pvMoreMenu")) { closeMore(); return; }
+    var btn = $("pvMore"), m = document.createElement("div"); m.id = "pvMoreMenu"; m.className = "mode-pop pv-more"; m.setAttribute("role", "menu");
+    function item(icon, label, fn, on, cls) {
+      var b = document.createElement("button"); b.type = "button"; b.className = "mode-opt" + (cls ? " " + cls : ""); b.setAttribute("role", on === undefined ? "menuitem" : "menuitemradio");
+      if (on !== undefined) b.setAttribute("aria-checked", on ? "true" : "false");
+      b.innerHTML = icon + "<span></span>" + (on ? CHECK : ""); b.querySelector("span").textContent = label;
+      b.addEventListener("click", function (e) { e.stopPropagation(); closeMore(); fn(); }); m.appendChild(b);
+    }
+    function sep(label) { var h = document.createElement("div"); h.className = "pm-h"; h.textContent = label; m.appendChild(h); }
+    var I = {
+      desk: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="12" rx="1.5"/><path d="M9 20h6M12 17v3"/></svg>',
+      tab: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M11 18h2"/></svg>',
+      ph: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7.5" y="3" width="9" height="18" rx="2"/><path d="M11 18h2"/></svg>',
+      con: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6l6 6-6 6M12 18h8"/></svg>',
+      copy: ICON_COPY,
+      auto: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>',
+      win: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 9h16"/></svg>',
+      ext: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5H5V6h5"/></svg>'
+    };
+    var site = pane.classList.contains("is-site"), dev = pane.dataset.dev || "desktop";
+    if (site) {
+      sep("Screen size");
+      item(I.desk, "Desktop", function () { setDevice("desktop"); }, dev === "desktop");
+      item(I.tab, "Tablet", function () { setDevice("tablet"); }, dev === "tablet");
+      item(I.ph, "Phone", function () { setDevice("phone"); }, dev === "phone");
+      sep("Page");
+    }
+    item(I.con, $("pvCon").hidden ? "Show console" : "Hide console", function () { window.__pvConsole(); });
+    item(I.copy, "Copy address", copyAddr);
+    if (site) item(I.auto, "Reload when files change", function () { $("psAuto").click(); }, autoReload);
+    item(I.win, "Open in a window", function () { $("pvWin").click(); });
+    item(I.ext, "Open in my browser", function () { $("pvOpen").click(); });
+    var r = btn.getBoundingClientRect(), pr = pane.getBoundingClientRect();
+    m.style.position = "absolute"; m.style.top = (r.bottom - pr.top + 6) + "px"; m.style.right = Math.max(8, pr.right - r.right) + "px"; m.style.left = "auto"; m.style.zIndex = "90";
+    pane.appendChild(m); var f = m.querySelector(".mode-opt"); if (f) f.focus();
+  }
+  document.addEventListener("click", function (e) { var m = $("pvMoreMenu"); if (m && !m.contains(e.target)) closeMore(); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeMore(); });
   function refreshShownSite(always) { /* reloads THIS site when any of its files (html/css/js/pictures) changed */
     if ((!autoReload && !always) || !api || !paneOpen() || !showingSite() || document.hidden) return;
     var cur = lastSite;
@@ -4306,7 +4651,7 @@
     if (!api || !api.model_catalog) return;
     api.model_catalog(false).then(function (list) {
       if (!list || !list.length) return;
-      var keep = mode;
+      var keep = chatModes[currentId] || lastMode || mode;
       MODES = list.map(function (m) {
         var claude = String(m.group || "") === "Anthropic";
         return { id: m.id, label: m.label, full: claude ? "Claude " + m.label : m.label, tip: m.desc || "", group: m.group || "",
@@ -4324,8 +4669,9 @@
     if (started || !window.pywebview || !window.pywebview.api) return;
     started = true;
     api = window.pywebview.api;
+    var restored = uiRestore();
     if (api.cloud_only) api.cloud_only().then(function (c) { // this PC has no local helper: Atlas mode only
-      if (!c) { loadModels(); return; }
+      if (!c) { restored.then(loadModels); return; }
       window.atlasCloud = true;
       MODES = MODES.filter(function (m) { return m.id === "claude"; });
       $("pills").innerHTML = ""; mode = "claude"; buildPills(); setMode(MODES[0]);
@@ -4334,7 +4680,7 @@
     try { requestAnimationFrame(function () { setTimeout(function () { try { api.win_ready(); } catch (e) { /* ignore */ } }, 60); }); } catch (e) { /* ignore */ }
     try { if (window.auraTheme) window.auraTheme.set(window.auraTheme.get()); } catch (e) { /* ignore */ }
     api.get_version().then(function (v) { $("version").textContent = "v" + v; }).catch(noop);
-    refreshSessions().then(function () {
+    restored.then(refreshSessions).then(function () {
       if (sessions.length && sessions[0].title === "New chat") return openSession(sessions[0].id);
       return newChat();
     }).catch(function () { try { newChat(); } catch (e) { /* nothing more to do */ } });

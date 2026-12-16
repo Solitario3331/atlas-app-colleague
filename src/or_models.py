@@ -59,7 +59,7 @@ def build_catalog(or_models: list, local_extra=None) -> list:
     for m in LOCAL_MODELS:
         out.append({"id": m["id"], "label": m["label"], "desc": m["desc"], "group": LOCAL_GROUP})
     for m in (local_extra or []):   # other models installed on this PC (found through Ollama)
-        out.append({"id": m["id"], "label": m["label"], "desc": "", "meta": m.get("meta", ""), "group": LOCAL_GROUP, "compact": True})
+        out.append({"id": m["id"], "label": m["label"], "desc": "", "meta": m.get("meta", ""), "group": LOCAL_GROUP, "compact": True, "think": bool(m.get("think"))})
     usable = []
     for m in or_models or []:
         mid = str(m.get("id") or "")
