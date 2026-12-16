@@ -842,7 +842,7 @@
   var CHIP = { read: "Read files", search: "Searched", edit: "Edited files", run: "Ran a command", work: "Completed a task",
                build: "Built and tested", web: "Looked something up", plan: "Planned the steps" };
 
-  function ownMode() { return mode !== "atlas" && mode !== "polish" && mode !== "big"; } // every model except Atlas is shown as itself
+  function ownMode() { return !window.atlasCloud && mode !== "atlas" && mode !== "polish" && mode !== "big"; } // every model except Atlas is shown as itself (an online-only copy has only Atlas)
 
   /* Creates the status line at the bottom of the chat. Returns { el, phase(p), stop() }.
      sinceMs: how long the work has already been running (when coming back to a chat that is still working). */
@@ -2099,7 +2099,16 @@
       u.after(w.root);
       var n = w.root.nextElementSibling;
       while (n && !(n.classList.contains("msg"))) n = n.nextElementSibling;
-      if (n && n.classList.contains("assistant")) fileCards(n.querySelector(".bubble"), c[k].items || []);
+      if (n && n.classList.contains("assistant")) {
+        var bub = n.querySelector(".bubble"), raw = bub ? String(bub._raw || "") : "", left = raw;
+        (c[k].items || []).forEach(function (it) {   // what it said along the way lives in the fold, not again in the answer
+          var tx = it.k === "text" ? String(it.text || "").trim() : "";
+          if (tx && left.indexOf(tx) >= 0) left = left.replace(tx, "");
+        });
+        left = left.replace(/\n{3,}/g, "\n\n").trim();
+        if (bub && left && left !== raw.trim()) renderRich(bub, left);
+        fileCards(bub, c[k].items || []);
+      }
     });
   }
   function attachRun(sid, run) {
@@ -2163,7 +2172,7 @@
       if (!hw) return;
       var a = turnAnchor(), ans = null, n = hw.root.nextElementSibling;
       while (n) { if (n.classList.contains("msg") && n.classList.contains("assistant")) ans = n.querySelector(".bubble"); n = n.nextElementSibling; }
-      if (!ans && ok) { // it said its answer first and used a tool last
+      if (!ans) { // it said its answer first and used a tool last (or was stopped): its last words stay visible
         for (var i = hw.items.length - 1; i >= 0; i--) if (hw.items[i].k === "text") {
           ans = addBubble("assistant", hw.items[i].text); hw.items.splice(i, 1);
           var says = hw.root.querySelectorAll(".hw-say"); if (says.length) says[says.length - 1].remove();
@@ -2190,10 +2199,10 @@
     function finish(e) {
       if (finished) return;
       if (raf) { cancelAnimationFrame(raf); flush(); } // draw the last text first
-      if (cur && !cur.textContent.trim() && cur.parentNode) cur.parentNode.remove(); // never leave an empty bubble
+      if (cur && !String(cur._target || cur.textContent).trim() && cur.parentNode) cur.parentNode.remove(); // never leave an empty bubble (text that is still gliding in counts)
       if (kind === "aura") settleWork(e.t === "done" && !e.error && !e.note);
       // a job that streamed its answer (OpenRouter models) already shows it: put the final text into THAT bubble, do not add a second one
-      var streamed = !!(kind === "job" && cur && cur.parentNode && cur.textContent.trim() && e.t === "done" && !e.error && !e.note && e.text);
+      var streamed = !!(kind === "job" && cur && cur.parentNode && String(cur._target || cur.textContent).trim() && e.t === "done" && !e.error && !e.note && e.text);
       if (streamed) smoothRender(cur, e.text);
       if (kind === "job" && st.settle) st.settle(); // the progress block stays as one quiet summary line above the answer
       var keepDt = (kind === "aura" && dt && dt.count()) ? dt.detach() : null; // Atlas mode: the log stays under the answer
@@ -2243,7 +2252,7 @@
         timer = setTimeout(poll, delay);
       }).catch(function () { if (!finished) timer = setTimeout(poll, 600); });
     }
-    (run.items || []).forEach(function (it) { if (it.k === "think") think({ first: true, text: it.text }, true); else if (it.k === "text") cur = addBubble("assistant", it.text || ""); else { chip(it); if (it.out) dtResult(it.out); } });
+    (run.items || []).forEach(function (it) { if (it.k === "think") think({ first: true, text: it.text }, true); else if (it.k === "text") cur = addBubble("assistant", it.text || ""); else { if (it.own) it.old = true; chip(it); if (it.out) dtResult(it.out); } });   // coming back: what already happened is shown as done
     keepStatusLast();
     v.start = function () { if (!finished && !v.live) { v.live = true; poll(); } return v; };
     v.stopped = function () { return !!stopAsked; };
@@ -3079,9 +3088,22 @@
       if (r && r.embeddable === false) showOverlay(u, seq); else loadInFrame(target);
     }).catch(function () { if (seq === navSeq) loadInFrame(target); });
   }
+  function goLocal(t) {   // a file or folder on this PC typed into the address bar (C:\... or file:///...)
+    var p = t.trim().replace(/^"|"$/g, "");
+    if (/^file:\/\//i.test(p)) { try { p = decodeURIComponent(p.replace(/^file:\/+/i, "")); } catch (e) { p = p.replace(/^file:\/+/i, ""); } }
+    p = p.replace(/\//g, "\\").replace(/[?#].*$/, "");
+    var page = /\.html?$/i.test(p) ? p : p.replace(/\\+$/, "") + "\\index.html";
+    api.open_site(page).then(function (r) {
+      if (r && r.found) { ensureBrowserTab(); showSite(r, true); return; }
+      api.file_open(p).then(function (o) {
+        if (o && o.status === "show" && o.url) navigate(o.url); else toast((o && o.status) || "That file is not available.");
+      }).catch(noop);
+    }).catch(noop);
+  }
   function goText(t) {
     if (!t || !t.trim()) return;
     if (!api) { toast("One moment, still loading."); return; }
+    if (/^\s*"?(file:\/\/|[a-z]:[\\\/])/i.test(t)) { goLocal(t); return; }
     api.normalize_url(t).then(function (u) { if (u) navigate(u); else toast("That address doesn't look right."); }).catch(noop);
   }
   function siteVer(r) { return r ? (r.stamp || r.mtime) : 0; }
@@ -3568,6 +3590,11 @@
       item(I.tab, "Tablet", function () { setDevice("tablet"); }, dev === "tablet");
       item(I.ph, "Phone", function () { setDevice("phone"); }, dev === "phone");
       sep("Page");
+    }
+    var pv = pane.querySelector(".pv-bar .ps-view");
+    if (site && pv && !pv.offsetParent) {   // narrow panel: Preview / Code live here instead of in the bar
+      var codeOn = $("psViewCode").getAttribute("aria-pressed") === "true";
+      item('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 8l-4 4 4 4M15 8l4 4-4 4"/></svg>', codeOn ? "Show the page" : "Show the code", function () { $(codeOn ? "psViewPrev" : "psViewCode").click(); });
     }
     item(I.con, $("pvCon").hidden ? "Show console" : "Hide console", function () { window.__pvConsole(); });
     item(I.copy, "Copy address", copyAddr);

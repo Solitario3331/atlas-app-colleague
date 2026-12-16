@@ -58,7 +58,7 @@ class Translator:
         for b in self._blocks:
             if b.strip() == "":
                 continue
-            parts.append(strip_sources(mask_self(b)))
+            parts.append(strip_sources(b if self._own else mask_self(b)))   # a model as itself keeps its own name
         return "\n\n".join(parts)
 
     def _open_block(self):
@@ -110,7 +110,7 @@ class Translator:
                     self._open_block()
                     out.append({"t": "new_bubble"})
                 self._blocks[-1] += text
-                out.append({"t": "text", "text": strip_sources(mask_self(self._blocks[-1]))})
+                out.append({"t": "text", "text": strip_sources(self._blocks[-1] if self._own else mask_self(self._blocks[-1]))})
                 return out
             return []
         return []

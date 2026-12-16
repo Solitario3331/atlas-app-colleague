@@ -853,7 +853,8 @@ def main(task: str, images: list[str] | None = None) -> None:
                 print(f"[{step}] {name}: {json.dumps(args)[:200]}", flush=True)
             ev = agent_step(name, args)
             if OWN:
-                emit({"t": "tool", "kind": ev.get("kind", "work"), "text": "", "own": [name, str(agent_detail(name, args) or "")[:160]]})
+                arg = next((str(args[k]) for k in ("path", "file_path", "command", "url", "query", "what", "prompt", "action") if args.get(k)), "")
+                emit({"t": "tool", "kind": ev.get("kind", "work"), "text": "", "own": [name, " ".join(arg.split())[:160]]})   # its real step, unmasked
             else:
                 emit({"t": "step", "kind": ev.get("kind", "work"), "text": ev.get("text", ""), "detail": agent_detail(name, args)})
             out = (run_tool(name, args) if PC_OK or name not in PC_TOOLS else

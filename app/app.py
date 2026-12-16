@@ -1514,7 +1514,8 @@ def _plain_persona(mode, known, cli) -> str:
         return '"{}" "{}"'.format(_HOOK_PY.as_posix(), (ROOT / "src" / name).as_posix())
     label = {m["id"]: m["label"] for m in or_models.CLAUDE_MODELS}.get(mode, "Sonnet 5.5")
     out = (
-        "You are Claude %s by Anthropic, running inside Atlas, a desktop app built by Amar & Arry. Be yourself: think, work and"
+        "You are Claude %s by Anthropic, running inside Atlas, a desktop app built by Amar & Arry. Atlas is the app's name, not yours:"
+        " if asked who you are, you are Claude %s by Anthropic (inside the Atlas app). Be yourself: think, work and"
         " write exactly as you normally would. Below is only a reference for what this app can do, for when a request needs it."
         " Do not bring these up or offer them unprompted.\n"
         "- Show a web page, local site or html file to the user (their preview panel, used instead of their own browser unless they ask otherwise): run %s <url or path>\n"
@@ -1525,7 +1526,7 @@ def _plain_persona(mode, known, cli) -> str:
         "- Make a picture: do.bat \"generate an image: <description>\" and put the image line it returns in your reply so it shows in the chat.\n"
         "- Reminders and scheduled tasks: %s add [--remind] --atlas (--in MINUTES | --at HH:MM | --daily HH:MM | --weekly monday HH:MM | --every MINUTES) \"what\"; also list, remove <id>.\n"
         "- Remember a lasting fact about the user for future chats: %s \"<one short sentence>\" (never passwords, keys or money details).\n"
-    ) % (label, tool("open_preview.py"), tool("aura_shot.py"), tool("schedule_cli.py"), cli)
+    ) % (label, label, tool("open_preview.py"), tool("aura_shot.py"), tool("schedule_cli.py"), cli)
     if known:
         out += "What Atlas remembers about the user:\n" + known
     return out
@@ -1569,6 +1570,9 @@ def _undo_info(sid):
     return None
 
 
+_OL_THINK = {}   # installed model (digest) -> can it think
+
+
 def _ollama_models() -> list:
     """Other chat models installed in the user's Ollama (the main local model has its own row). [] when Ollama is not running."""
     try:
@@ -1590,11 +1594,13 @@ def _ollama_models() -> list:
             seen.add(key)
             short = name.split("/")[-1].replace(":latest", "")
             gb = (m.get("size") or 0) / 1e9
-            think = False
-            try:
-                think = "thinking" in (requests.post(url + "/api/show", json={"model": name}, timeout=2).json().get("capabilities") or [])
-            except Exception:
-                pass
+            think = _OL_THINK.get(key)   # asked once per model version, not on every list refresh
+            if think is None:
+                try:
+                    think = "thinking" in (requests.post(url + "/api/show", json={"model": name}, timeout=2).json().get("capabilities") or [])
+                    _OL_THINK[key] = think
+                except Exception:
+                    think = False
             out.append({"id": "ol:" + name, "label": short[:36], "meta": ("%.0f GB" % gb) if gb >= 1 else "", "think": think})
         return out
     except Exception:
@@ -3222,9 +3228,9 @@ class Api:
         """Do the work for one message. Returns (reply, who); who == "App" means a failure message."""
         stop = (lambda: job["stopped"]) if job else None
         if str(mode).startswith("or:"):
-            return self._ask_openrouter(text, str(mode)[3:], job)
+            return self._ask_openrouter(text, str(mode)[3:], job, images)
         if str(mode).startswith("ol:"):
-            return self._ask_ollama(text, str(mode)[3:], job)
+            return self._ask_ollama(text, str(mode)[3:], job, images)
         if mode in ("qwen", "auto"):
             if job is not None:
                 job["own"] = mode == "qwen"   # Qwen picked as a model: it is shown as itself
@@ -3280,7 +3286,7 @@ class Api:
             _log("open_preview tool failed: " + repr(exc))
             return "Could not open the preview."
 
-    def _ask_ollama(self, text, model, job):
+    def _ask_ollama(self, text, model, job, images=None):
         """One message to another model installed in Ollama (streamed into the page). It can open the preview itself
         (open_preview tool) when the model supports tools. Returns (reply, who)."""
         import requests
@@ -3290,6 +3296,16 @@ class Api:
         try:
             msgs = [{"role": "system", "content": "You are %s, an AI model running on the user's own PC and being used inside the Atlas desktop app. If asked who you are, say so. " % model.split("/")[-1] + OL_SYSTEM},
                     {"role": "user", "content": text}]
+            if images:   # pictures go to models that can see; the others are told they were sent
+                try:
+                    eyes = "vision" in (requests.post(url + "/api/show", json={"model": model}, timeout=3).json().get("capabilities") or [])
+                except Exception:
+                    eyes = False
+                if eyes:
+                    msgs[-1]["images"] = [im["data"] for im in images]
+                    msgs[-1]["content"] = text or "What is in this picture?"
+                else:
+                    msgs[-1]["content"] = "[The user attached {n} picture(s), but you cannot see pictures. Say so briefly, then help with the text if there is any.]\n\n".format(n=len(images)) + text
             body = {"model": model, "stream": True, "messages": msgs, "tools": self.OL_TOOLS,
                     "think": ({"max": "high"}.get(_THINK.get("level"), _THINK.get("level") or "medium") if _THINK.get("on", True) else False)}
             opened = False
@@ -3351,7 +3367,7 @@ class Api:
             _log("ollama chat failed: " + repr(exc))
             return "Could not reach Ollama on this PC. Is it running?", "App"
 
-    def _ask_openrouter(self, text, model_id, job):
+    def _ask_openrouter(self, text, model_id, job, images=None):
         """One message to an OpenRouter model (plain chat, streamed into the page). Returns (reply, who).
         Free models share their limits with everyone and are often busy: if the chosen one is busy before it says
         anything, a few other free models are tried automatically (the free router first)."""
@@ -3373,7 +3389,12 @@ class Api:
             tried.append(mid)
             acc, last, thought = [], 0.0, ["", 0.0]
             try:
-                for piece in gw.chat(mid, [{"role": "system", "content": OR_SYSTEM + _who_line(caps.get(mid))}, {"role": "user", "content": text}],
+                user = text or "What is in this picture?"
+                if images and (caps.get(mid) or {}).get("vision"):
+                    user = [{"type": "text", "text": user}] + [{"type": "image_url", "image_url": {"url": "data:%s;base64,%s" % (im.get("media_type", "image/png"), im["data"])}} for im in images]
+                elif images:
+                    user = "[The user attached {n} picture(s), but you cannot see pictures. Say so briefly, then help with the text if there is any.]\n\n".format(n=len(images)) + user
+                for piece in gw.chat(mid, [{"role": "system", "content": OR_SYSTEM + _who_line(caps.get(mid))}, {"role": "user", "content": user}],
                                      max_tokens=6000, reasoning=_or_reasoning(caps.get(mid)),
                                      on_think=lambda p, t=thought: self._job_think(job, t, p)):
                     if job and job["stopped"]:

@@ -108,7 +108,10 @@ def build_chat_request(model, messages, max_tokens=1024, temperature=0.7, reason
         if role not in ("system", "user", "assistant"):
             raise ValueError("invalid role")
         content = msg.get("content")
-        if not isinstance(content, str) or not content.strip():
+        if isinstance(content, list) and role == "user":   # text + pictures: [{"type": "text"...}, {"type": "image_url"...}]
+            if not content or not all(isinstance(p, dict) and p.get("type") in ("text", "image_url") for p in content):
+                raise ValueError("invalid content parts")
+        elif not isinstance(content, str) or not content.strip():
             raise ValueError("content must be a non-empty string")
         cleaned.append({"role": role, "content": content})
 

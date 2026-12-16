@@ -2554,3 +2554,7 @@ summary.hw-line:hover .hw-l { color: var(--hi); }
   background-image: radial-gradient(60% 55% at 50% 45%, color-mix(in srgb, var(--hi) 6%, transparent), transparent 70%),
     linear-gradient(180deg, color-mix(in srgb, var(--hi) 2.5%, transparent), transparent 55%, color-mix(in srgb, #000 22%, transparent));
   background-size: 100% 100%, 100% 100%; }
+
+/* narrow panel: the address keeps its room (forward hides, then Preview / Code move into the ... menu) */
+@container (max-width: 520px) { #preview #pvFwd { display: none; } #preview .pv-bar .ps-view button { padding: 0 7px; } }
+@container (max-width: 440px) { #preview.is-site .pv-bar .ps-view { display: none; } }
