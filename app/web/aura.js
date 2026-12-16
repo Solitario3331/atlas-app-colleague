@@ -2443,7 +2443,14 @@
     $("pvBlocked").hidden = true; $("pvStart").hidden = true; frame.hidden = false;
     setLoading(true);
     frame.src = "about:blank"; // forces a real reload, even for the same address
-    setTimeout(function () { frame.src = u; }, 30);
+    setTimeout(function () {
+      /* an app on this PC (localhost): never show a cached copy of an older run on the same address */
+      var t = u;
+      if (/^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/i.test(u) && !/[?&]_aura=/.test(u)) {
+        t = u.replace(/#.*$/, "") + (u.indexOf("?") < 0 ? "?" : "&") + "_aura=" + Date.now() + (u.indexOf("#") >= 0 ? u.slice(u.indexOf("#")) : "");
+      }
+      frame.src = t;
+    }, 30);
   }
 
   /* ---- video control: Atlas can play / pause / mute the YouTube video in the pane and read its REAL state ---- */

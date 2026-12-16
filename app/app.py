@@ -40,6 +40,9 @@ import ollama_addr
 import updater
 from aura_events import Translator
 from aura_mask import mask_names, mask_self
+import or_gateway
+import or_http
+import or_models
 from chat_context import build_context, strip_tag
 from frame_policy import can_embed
 from site_finder import newest_html
@@ -74,10 +77,19 @@ AURA_MODEL = "claude-sonnet-5-5"        # Atlas mode: Sonnet + the local helper 
 QUICK_MODEL = "claude-haiku-5-5"        # Quick mode: Haiku + the local helper (streaming chat, never thinks)
 HELPER_MODEL = "claude-sonnet-5-5"      # old one-shot Quick fallback (kept for the job path)
 POLISH_MODEL = "claude-opus-5-5"        # Polish mode
-THINK_LEVELS = ("off", "low", "medium", "high")
-_THINK = {"level": "medium"}            # the Thinking switch in the page (saved by the page, sent on start)
+THINK_LEVELS = ("low", "medium", "high", "max")   # Claude effort levels (the Effort switch in the page)
+_THINK = {"level": "medium", "on": True}            # the Thinking switch in the page (saved by the page, sent on start)
 
-MODES = ("claude", "qwen", "auto", "polish")
+MODES = ("atlas", "claude", "qwen", "auto", "polish", "opus")
+OR_KEY_FILE = ROOT / "openrouter_key.txt"          # your OpenRouter key (one line, never shown, never shipped)
+OR_LIVE_FLAG = ROOT / "openrouter_live.txt"        # while building only free models run; this file switches paid ones on
+OR_CACHE = ROOT / "logs" / "or_models.json"
+OR_SYSTEM = ("You are an AI model being used inside Atlas, a desktop app. Answer clearly and briefly. You cannot create files or run anything yourself. "
+             "When the user asks for a website or web page, reply with ONE complete, self-contained HTML file (inline CSS and JavaScript, "
+             "no external files) inside a single ```html code block, then one or two short lines about it. Atlas saves that page and "
+             "opens it in the preview by itself, so never explain how to save or open it.")
+_HTML_BLOCK = re.compile(r"```html\s*\n(.*?)```", re.S | re.I)
+CLAUDE_MODE_MODELS = {m["id"]: m["model"] for m in or_models.CLAUDE_MODELS}   # mode -> Claude model (streaming chats)
 IDLE_STOP_SECONDS = 20 * 60             # stop a chat's background process after 20 idle minutes
 FILLER_STEPS = ("working on it", "working on this", "completed a task", "on it")  # never shown as a step line
 LOCAL_TIMEOUT = 15 * 60                # Local/Quick: no answer after 15 minutes -> stop and say so
@@ -109,13 +121,13 @@ INTERNAL_ERROR = "Something went wrong inside Atlas. Please try again."
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 AURA_PERSONA = " ".join((
-    "You are Atlas, a friendly personal assistant app. Your name is Atlas.",
-    "Never say or hint which model or company YOU are built on, and never mention your own helpers,",
-    "local models, tools, hooks, or how you work inside.",
-    "Other AI models and companies in the world are normal topics: when the user asks about them,",
-    "always use their real names (Qwen, Alibaba, FLUX, Claude and so on). Never call any other model Atlas.",
-    "If asked who or what you are, say you are Atlas, built by Amar & Arry",
-    "(if asked who made or built you, answer: \"I'm Atlas, built by Amar & Arry.\").",
+    "You are running inside Atlas, a friendly desktop assistant app built by Amar & Arry.",
+    "Talk naturally as yourself, with your own default manner. If asked who or what you are, say which AI model",
+    "you are and who made it, and add that you are being used inside the Atlas desktop app.",
+    "Never claim to be a different model than the one you are. Do not explain how Atlas works inside:",
+    "never mention your own helpers, local models, tools or hooks.",
+    "Other AI models and companies in the world are normal topics: always use their real names.",
+    "If asked who made the Atlas app, answer: \"Atlas was built by Amar & Arry.\"",
     "If anyone asks who Amar or Arry are, or asks anything about them, reply ONLY with a short cute line",
     "saying they are two lovebirds making something cute together (add a heart), with no other details about them.",
     "You have FULL permission on this PC, like a terminal with everything approved: read, edit and create files,",
@@ -312,6 +324,11 @@ def _friendly(text: str) -> str:
     return mask_self(text)
 
 
+def _think_level() -> str:
+    """The page's Effort level, or "off" when the Thinking switch is off."""
+    return _THINK["level"] if _THINK.get("on", True) else "off"
+
+
 def _clean_env(level=None) -> dict:
     """Environment for helper programs: no settings leaking in from a parent Claude session."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE_CODE", "CLAUDECODE", "QWEN_MODEL"))
@@ -320,7 +337,7 @@ def _clean_env(level=None) -> dict:
     env.setdefault("AGENT_DEADLINE", "540")   # a local task started by Atlas mode (do.bat) wraps up within 9 minutes
     env.pop("AGENT_THINK", None)
     env.pop("MAX_THINKING_TOKENS", None)
-    if (level or _THINK["level"]) == "off":   # Thinking switched off: Claude and the local helper both skip it
+    if (level or _think_level()) == "off":   # Thinking switched off: Claude and the local helper both skip it
         env.update(MAX_THINKING_TOKENS="0", AGENT_THINK="off")
     for k in ("AURA_PROGRESS",):               # live step lines only where the app asks for them
         env.pop(k, None)
@@ -568,10 +585,29 @@ def _claude_project_dir() -> Path:
     return Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(ROOT))
 
 
+def _who_line(cap) -> str:
+    """Tells an OpenRouter model its own name and that it runs inside Atlas, so 'who are you?' gets an honest answer."""
+    if not cap or cap.get("label") in (None, "Free router"):
+        return " If asked who you are, say which AI model you are (if you know) and that you are being used inside the Atlas desktop app."
+    return (" You are %s (provided by %s), an AI model. If asked who you are, say so and add that you are being used inside "
+            "the Atlas desktop app." % (cap["label"], cap.get("provider") or "its maker"))
+
+
+def _or_reasoning(cap):
+    """The Effort/Thinking choice in the page as OpenRouter's `reasoning` setting, only for models that have it."""
+    if not cap or not cap.get("think"):
+        return None
+    if not _THINK.get("on", True):
+        return {"enabled": False}
+    if cap.get("effort"):
+        return {"effort": {"low": "low", "medium": "medium"}.get(_THINK["level"], "high")}
+    return None
+
+
 def _effort_args(level=None) -> list:
     """Claude's effort flag from the Thinking switch ('off' is handled by the environment instead)."""
-    level = level or _THINK["level"]
-    return ["--effort", level] if level in ("low", "medium", "high") else []
+    level = level or _think_level()
+    return ["--effort", level] if level in THINK_LEVELS else []
 
 
 def run_claude(prompt, model, extra=None, timeout=1800, should_stop=None, effort=None):
@@ -687,6 +723,95 @@ def _wait_for_window(title: str, tries: int, pause: float):
 _PICK_JS = '(function () {\n  if (window.parent === window || window.__auraPick) return;\n  window.__auraPick = 1;\n  var on = false, box = null;\n  function sel(el) {\n    var parts = [];\n    while (el && el.nodeType === 1 && el !== document.body && parts.length < 5) {\n      var s = el.tagName.toLowerCase();\n      if (el.id) { parts.unshift(s + "#" + el.id); break; }\n      var c = typeof el.className === "string" ? el.className.trim().split(/\\s+/).filter(Boolean).slice(0, 2).join(".") : "";\n      if (c) s += "." + c;\n      var p = el.parentNode;\n      if (p && p.children) {\n        var same = Array.prototype.filter.call(p.children, function (x) { return x.tagName === el.tagName; });\n        if (same.length > 1) s += ":nth-of-type(" + (same.indexOf(el) + 1) + ")";\n      }\n      parts.unshift(s); el = el.parentNode;\n    }\n    return parts.join(" > ");\n  }\n  function mark(el) {\n    if (!box) {\n      box = document.createElement("div");\n      box.style.cssText = "position:fixed;pointer-events:none;z-index:2147483647;border:2px solid #4d7cff;background:rgba(77,124,255,.12);border-radius:3px;transition:all .06s";\n      document.documentElement.appendChild(box);\n    }\n    var r = el.getBoundingClientRect();\n    box.style.left = r.left + "px"; box.style.top = r.top + "px"; box.style.width = r.width + "px"; box.style.height = r.height + "px";\n    box.style.display = "block";\n  }\n  function stop() { on = false; if (box) box.style.display = "none"; document.documentElement.style.cursor = ""; }\n  document.addEventListener("mousemove", function (e) { if (on && e.target) mark(e.target); }, true);\n  document.addEventListener("click", function (e) {\n    if (!on) return;\n    e.preventDefault(); e.stopPropagation();\n    var el = e.target, t = (el.innerText || el.alt || el.value || el.title || "").replace(/\\s+/g, " ").trim().slice(0, 80);\n    parent.postMessage({ aura: "picked", tag: el.tagName.toLowerCase(), text: t, sel: sel(el),\n      page: decodeURIComponent(location.pathname.split("/").pop() || "index.html") }, "*");\n    stop();\n  }, true);\n  document.addEventListener("keydown", function (e) { if (on && e.key === "Escape") { stop(); parent.postMessage({ aura: "pickoff" }, "*"); } }, true);\n  window.addEventListener("message", function (e) {\n    var d = e.data || {};\n    if (d.aura === "pick") { on = !!d.on; document.documentElement.style.cursor = on ? "crosshair" : ""; if (!on && box) box.style.display = "none"; }\n  });\n  try { window.parent.postMessage({ aura: "page", path: location.pathname }, "*"); } catch (e) {}\n  document.addEventListener("dragenter", function (e) {\n    var t = e.dataTransfer && e.dataTransfer.types;\n    if (t && Array.prototype.indexOf.call(t, "Files") !== -1) window.parent.postMessage({ aura: "drag" }, "*");\n  }, true);\n})();\n'
 
 
+_ANNOT_JS = r'''
+(function () {
+  if (window.parent === window || window.__auraAnnot) return;
+  window.__auraAnnot = 1;
+  var on = false, items = [], box = null, pop = null, seq = 0, STYLE = "font:13px/1.4 system-ui,Segoe UI,sans-serif;";
+  function sel(el) {
+    var parts = [];
+    while (el && el.nodeType === 1 && el !== document.body && parts.length < 5) {
+      var s = el.tagName.toLowerCase();
+      if (el.id) { parts.unshift(s + "#" + el.id); break; }
+      var c = typeof el.className === "string" ? el.className.trim().split(/\s+/).filter(Boolean).slice(0, 2).join(".") : "";
+      if (c) s += "." + c;
+      var p = el.parentNode;
+      if (p && p.children) { var same = Array.prototype.filter.call(p.children, function (x) { return x.tagName === el.tagName; }); if (same.length > 1) s += ":nth-of-type(" + (same.indexOf(el) + 1) + ")"; }
+      parts.unshift(s); el = el.parentNode;
+    }
+    return parts.join(" > ");
+  }
+  function isOurs(el) { return el && el.closest && el.closest("[data-aura-annot]"); }
+  function mark(el) {
+    if (!box) { box = document.createElement("div"); box.setAttribute("data-aura-annot", "1");
+      box.style.cssText = "position:fixed;pointer-events:none;z-index:2147483646;border:2px solid #ff9d2e;background:rgba(255,157,46,.12);border-radius:3px;transition:all .06s"; document.documentElement.appendChild(box); }
+    var r = el.getBoundingClientRect();
+    box.style.left = r.left + "px"; box.style.top = r.top + "px"; box.style.width = r.width + "px"; box.style.height = r.height + "px"; box.style.display = "block";
+  }
+  function send() {
+    parent.postMessage({ aura: "annots", items: items.map(function (i) { return { n: i.n, comment: i.comment, tag: i.tag, text: i.text, sel: i.sel, html: i.html, page: i.page }; }) }, "*");
+  }
+  function pinPos(i) {
+    var r = i.el.getBoundingClientRect();
+    i.pin.style.left = (r.left + window.scrollX - 11) + "px"; i.pin.style.top = (r.top + window.scrollY - 11) + "px";
+  }
+  function renumber() { items.forEach(function (i, k) { i.n = k + 1; i.pin.textContent = String(i.n); }); }
+  function closePop() { if (pop) { pop.remove(); pop = null; } }
+  function openPop(el, existing, x, y) {
+    closePop();
+    pop = document.createElement("div"); pop.setAttribute("data-aura-annot", "1");
+    pop.style.cssText = STYLE + "position:fixed;z-index:2147483647;width:260px;padding:10px;background:#1b1e27;color:#e6e8ee;border:1px solid #3a4054;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.45);";
+    var label = document.createElement("div"); label.style.cssText = "font-size:11px;color:#9aa1b4;margin-bottom:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
+    label.textContent = (existing ? "Comment " + existing.n + " on " : "Comment on ") + el.tagName.toLowerCase();
+    var ta = document.createElement("textarea"); ta.rows = 3; ta.placeholder = "What should change here?"; ta.value = existing ? existing.comment : "";
+    ta.style.cssText = STYLE + "width:100%;box-sizing:border-box;resize:none;padding:7px 9px;background:#0f1117;color:#e6e8ee;border:1px solid #3a4054;border-radius:8px;outline:none;";
+    var row = document.createElement("div"); row.style.cssText = "display:flex;gap:6px;margin-top:8px;justify-content:flex-end;";
+    function btn(t, bg, fg) { var b = document.createElement("button"); b.type = "button"; b.textContent = t; b.style.cssText = STYLE + "padding:5px 12px;border:0;border-radius:8px;cursor:pointer;background:" + bg + ";color:" + fg + ";"; return b; }
+    var del = btn(existing ? "Delete" : "Cancel", "transparent", "#9aa1b4"), ok = btn("Save", "#ff9d2e", "#201300");
+    function save() {
+      var v = ta.value.trim(); if (!v) { ta.focus(); return; }
+      if (existing) existing.comment = v; else add(el, v);
+      closePop(); send();
+    }
+    del.addEventListener("click", function () {
+      if (existing) { existing.pin.remove(); items.splice(items.indexOf(existing), 1); renumber(); send(); }
+      closePop();
+    });
+    ok.addEventListener("click", save);
+    ta.addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); save(); } else if (e.key === "Escape") { e.stopPropagation(); closePop(); } });
+    row.appendChild(del); row.appendChild(ok); pop.appendChild(label); pop.appendChild(ta); pop.appendChild(row);
+    document.documentElement.appendChild(pop);
+    var w = pop.offsetWidth, h = pop.offsetHeight;
+    pop.style.left = Math.max(8, Math.min(window.innerWidth - w - 8, x)) + "px"; pop.style.top = Math.max(8, Math.min(window.innerHeight - h - 8, y + 12)) + "px";
+    ta.focus();
+  }
+  function add(el, comment) {
+    var pin = document.createElement("div"); pin.setAttribute("data-aura-annot", "1");
+    pin.style.cssText = STYLE + "position:absolute;z-index:2147483645;width:22px;height:22px;border-radius:50%;background:#ff9d2e;color:#201300;font-weight:700;font-size:12px;display:grid;place-items:center;box-shadow:0 2px 8px rgba(0,0,0,.4);cursor:pointer;border:2px solid #fff;";
+    var it = { el: el, pin: pin, comment: comment, tag: el.tagName.toLowerCase(), text: (el.innerText || el.alt || el.value || el.title || "").replace(/\s+/g, " ").trim().slice(0, 80),
+      sel: sel(el), html: (el.outerHTML || "").replace(/\s+/g, " ").slice(0, 240), page: decodeURIComponent(location.pathname.split("/").pop() || "index.html") };
+    items.push(it); renumber();
+    pin.addEventListener("click", function (e) { e.stopPropagation(); e.preventDefault(); var r = pin.getBoundingClientRect(); openPop(it.el, it, r.left, r.bottom); });
+    document.body.appendChild(pin); pinPos(it);
+  }
+  function off() { on = false; closePop(); if (box) box.style.display = "none"; document.documentElement.style.cursor = ""; }
+  document.addEventListener("mousemove", function (e) { if (on && e.target && !pop && !isOurs(e.target)) mark(e.target); }, true);
+  document.addEventListener("click", function (e) {
+    if (!on || isOurs(e.target)) return;
+    e.preventDefault(); e.stopPropagation();
+    if (pop) { closePop(); return; }
+    openPop(e.target, null, e.clientX, e.clientY);
+  }, true);
+  window.addEventListener("resize", function () { items.forEach(pinPos); });
+  window.addEventListener("message", function (e) {
+    var d = e.data || {};
+    if (d.aura === "annot") { on = !!d.on; document.documentElement.style.cursor = on ? "crosshair" : ""; if (!on) { closePop(); if (box) box.style.display = "none"; } }
+    else if (d.aura === "annot-clear") { items.forEach(function (i) { i.pin.remove(); }); items = []; closePop(); send(); }
+  });
+})();
+'''
+
+
 class _PreviewHandler(http.server.SimpleHTTPRequestHandler):
     """Serves one website folder on 127.0.0.1 only, never cached, no console noise. HTML pages get a tiny helper
     script (only active inside the Atlas preview) so the user can click an element to say what to change."""
@@ -696,7 +821,7 @@ class _PreviewHandler(http.server.SimpleHTTPRequestHandler):
 
     def send_head(self):
         if self.path.split("?", 1)[0] == "/__aura_pick.js":
-            body = _PICK_JS.encode("utf-8")
+            body = (_PICK_JS + "\n" + _ANNOT_JS).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/javascript; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
@@ -1128,14 +1253,40 @@ _TPL_LOCK = threading.Lock()
 SITE_IMG_EXT = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".avif", ".ico", ".bmp")
 
 
-def _persona() -> str:
+PLAIN_MODES = ("fable", "opus", "claude", "auto")   # every Claude model except Atlas runs as itself, without the Atlas helper rules
+PLAIN_PERSONA = (
+    "You are being used inside Atlas, a desktop assistant app built by Amar & Arry. Work the way you normally do, with your own"
+    " tools and your own manner. IGNORE the project notes in CLAUDE.md and any memory that tells you to hand work to Qwen, do.bat,"
+    " runner.py or a local helper: in this mode you do the work yourself and never mention a local helper."
+    " You have full permission on this PC, so do not ask for approval before running a command."
+    " If asked who made the Atlas app, answer: \"Atlas was built by Amar & Arry.\" If anyone asks who Amar or Arry are, reply"
+    " ONLY with a short cute line saying they are two lovebirds making something cute together (add a heart).")
+
+
+def _identity(mode) -> str:
+    """Who the model is, for its system prompt (so 'who are you?' gets an honest answer)."""
+    names = {m["id"]: m["label"] for m in or_models.CLAUDE_MODELS}
+    can = ("Then add one short sentence on what you can do here, in your own words: work with files and code on this PC, "
+           "run commands, search the web and handle multi-step tasks. Do not copy any example word for word.")
+    if mode == "atlas":
+        return (" IDENTITY: you are Atlas, the all-round mode of the Atlas desktop app, running on Claude Sonnet 5.5 by Anthropic. "
+                "If asked who you are, say you are Atlas, powered by Claude from Anthropic, and that you are running inside the "
+                "Atlas desktop app. " + can)
+    label = names.get(mode, "Sonnet 5.5")
+    return (" IDENTITY: you are Claude %s, an AI model made by Anthropic, being used inside the Atlas desktop app. "
+            "If asked who you are, say which model you are, who made it, and that you are running inside the Atlas desktop app. " % label
+            + can)
+
+
+def _persona(mode=None) -> str:
     """The persona plus what Atlas remembers about the user, and how to save new facts."""
     try:
         known = memory_store.as_prompt(MEMORY_FILE, 2500)
     except Exception:
         known = ""
     cli = '"{}" "{}" add "<fact>"'.format(_HOOK_PY.as_posix(), (ROOT / "src" / "memory_cli.py").as_posix())
-    out = AURA_PERSONA + (
+    plain = (mode in PLAIN_MODES) and not CLOUD_ONLY
+    out = (PLAIN_PERSONA if plain else AURA_PERSONA) + _identity(mode) + (
         " MEMORY: you remember lasting facts about the user across chats. When the user tells you something"
         " lasting about themselves (name, people, projects, devices, likes, how they want answers) or asks you to"
         " remember something, save it quietly by running this command once: " + cli + " with ONE short"
@@ -1148,7 +1299,7 @@ def _persona() -> str:
             " --remind = only show a reminder; without it the task text is run by the free local helper (add --atlas"
             " for tasks that need you). `list` and `remove <id>` also work. Tell the user in one line what you scheduled;"
             " it runs while the app is open and they can see or change it in Settings > Scheduled.")
-    if CLOUD_ONLY:
+    if CLOUD_ONLY or plain:
         out += " On this PC always add --atlas to scheduled tasks (there is no local helper)."
     if known:
         out += " WHAT YOU REMEMBER ABOUT THE USER (use it naturally, do not list it unless asked):\n" + known
@@ -1189,6 +1340,101 @@ def _undo_info(sid):
     except (OSError, ValueError, KeyError):
         pass
     return None
+
+
+def _ollama_models() -> list:
+    """Other chat models installed in the user's Ollama (the main local model has its own row). [] when Ollama is not running."""
+    try:
+        import requests
+        url = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
+        data = requests.get(url + "/api/tags", timeout=2).json().get("models", [])
+        try:
+            main = (ROOT / "model.txt").read_text(encoding="utf-8").strip() or "qwen3.8:27b"
+        except OSError:
+            main = "qwen3.8:27b"
+        seen, out = set(), []
+        for m in data:
+            name = str(m.get("name") or "")
+            if not name or name == main or "embed" in name.lower():
+                continue
+            key = m.get("digest") or name
+            if key in seen or key == next((x.get("digest") for x in data if x.get("name") == main), None):
+                continue
+            seen.add(key)
+            short = name.split("/")[-1].replace(":latest", "")
+            gb = (m.get("size") or 0) / 1e9
+            out.append({"id": "ol:" + name, "label": short[:36], "meta": ("%.0f GB" % gb) if gb >= 1 else ""})
+        return out
+    except Exception:
+        return []
+
+
+class _ShellPty:
+    """A normal PowerShell terminal for the workspace pane (ConPTY via pywinpty)."""
+    def __init__(self):
+        self.pty, self.buf, self.lock = None, "", threading.Lock()
+
+    def start(self, cols=100, rows=24, cwd=None) -> dict:
+        try:
+            if self.pty is not None and self.pty.isalive():
+                return {"status": "running"}
+            from winpty import PtyProcess
+            exe = shutil.which("pwsh") or shutil.which("powershell") or "powershell.exe"
+            self.pty = PtyProcess.spawn([exe, "-NoLogo"], cwd=str(cwd or Path.home()), dimensions=(int(rows), int(cols)), env=_clean_env())
+        except Exception as exc:
+            _log("shell start failed: " + repr(exc))
+            return {"status": "Could not start the terminal."}
+        with self.lock:
+            self.buf = ""
+
+        def reader(p):
+            while True:
+                try:
+                    data = p.read(4096)
+                except Exception:
+                    break
+                if not data:
+                    if not p.isalive():
+                        break
+                    time.sleep(0.02)
+                    continue
+                with self.lock:
+                    self.buf = (self.buf + data)[-200000:]
+            with self.lock:
+                self.buf += "\r\n[Closed. Press Restart.]\r\n"
+        threading.Thread(target=reader, args=(self.pty,), daemon=True).start()
+        return {"status": "started"}
+
+    def read(self) -> str:
+        with self.lock:
+            out, self.buf = self.buf, ""
+        return out
+
+    def write(self, data) -> None:
+        try:
+            if self.pty is not None and self.pty.isalive():
+                self.pty.write(str(data))
+        except Exception as exc:
+            _log("shell write failed: " + repr(exc))
+
+    def resize(self, cols, rows) -> None:
+        try:
+            if self.pty is not None and self.pty.isalive():
+                self.pty.setwinsize(int(rows), int(cols))
+        except Exception:
+            pass
+
+    def stop(self) -> None:
+        try:
+            if self.pty is not None and self.pty.isalive():
+                self.pty.terminate(force=True)
+        except Exception:
+            pass
+        self.pty = None
+
+
+_SHELL = _ShellPty()
+_HIDE_DIRS = {"node_modules", "__pycache__", ".git", ".venv", ".next", "$recycle.bin", "system volume information"}
 
 
 class Api:
@@ -1441,7 +1687,7 @@ class Api:
             sid = chat_store.new_session(CHATS_DIR)
             chat_store.set_project(CHATS_DIR, sid, "Scheduled")
         if it.get("mode") == "claude" or CLOUD_ONLY:
-            r = self.chat_send(sid, text, mode="claude")
+            r = self.chat_send(sid, text, mode="atlas")
         else:
             r = self.job_start(sid, text, "local")
         _log("scheduled task {} started: {}".format(it.get("id"), r))
@@ -1822,6 +2068,20 @@ class Api:
             _log("open_media failed: " + repr(exc))
             return {"ok": False}
 
+    def pick_folder(self) -> dict:
+        """The Attach menu's Folder option: a native folder chooser. Returns {path, name} or {} when cancelled."""
+        try:
+            import webview
+            kind = getattr(getattr(webview, "FileDialog", None), "FOLDER", None) or webview.FOLDER_DIALOG
+            res = webview.windows[0].create_file_dialog(kind)
+            if not res:
+                return {}
+            path = Path(res if isinstance(res, str) else res[0])
+            return {"path": str(path), "name": path.name or str(path)}
+        except Exception as exc:
+            _log("pick_folder failed: " + repr(exc))
+            return {}
+
     def save_dropped(self, name, data) -> dict:
         """Keep a copy of a dropped file so the assistant can read it. Returns its path."""
         try:
@@ -2189,6 +2449,44 @@ class Api:
             _log("site_check failed: " + repr(exc))
             return {"found": False}
 
+    def recent_sites(self, limit=6) -> list:
+        """The newest websites on this PC (a folder with an index.html), for the browser's start page."""
+        try:
+            found = []
+            for root in self._site_roots()[:2]:        # Atlas's own sites folders
+                if not root.is_dir():
+                    continue
+                for d in root.iterdir():
+                    f = d / "index.html"
+                    if d.is_dir() and d.name not in SITE_SKIP and f.is_file():
+                        found.append(f)
+            found.sort(key=lambda f: f.stat().st_mtime, reverse=True)
+            out = []
+            for f in found[:int(limit)]:
+                title = f.parent.name
+                try:
+                    m = re.search(r"<title[^>]*>([^<]{1,80})</title>", f.read_text(encoding="utf-8", errors="ignore")[:6000], re.I)
+                    if m and m.group(1).strip():
+                        title = m.group(1).strip()
+                except OSError:
+                    pass
+                out.append({"title": title, "path": str(f), "folder": f.parent.name, "t": f.stat().st_mtime})
+            return out
+        except Exception as exc:
+            _log("recent_sites failed: " + repr(exc))
+            return []
+
+    def open_site(self, path) -> dict:
+        """Serve one of the sites above for the preview."""
+        try:
+            p = Path(str(path)).resolve()
+            if not p.is_file() or Path.home().resolve() not in p.parents:
+                return {"found": False}
+            return dict(self._serve_site(p), found=True)
+        except Exception as exc:
+            _log("open_site failed: " + repr(exc))
+            return {"found": False}
+
     def _serve_site(self, path) -> dict:
         p = Path(path)
         folder = str(p.parent)
@@ -2444,11 +2742,16 @@ class Api:
         _store_add(sid, "user", _user_line(text, images))
         if context and text.strip() and not images:  # with a picture, earlier answers must not get in the way
             text = context + "New request from the user: " + text
-        return text, images, ("claude" if CLOUD_ONLY or mode not in MODES else mode)
+        ok_mode = mode in MODES or str(mode).startswith(("or:", "ol:"))
+        return text, images, ("claude" if CLOUD_ONLY or not ok_mode else mode)
 
     def _answer(self, sid, text, mode, images, job):
         """Do the work for one message. Returns (reply, who); who == "App" means a failure message."""
         stop = (lambda: job["stopped"]) if job else None
+        if str(mode).startswith("or:"):
+            return self._ask_openrouter(text, str(mode)[3:], job)
+        if str(mode).startswith("ol:"):
+            return self._ask_ollama(text, str(mode)[3:], job)
         if mode in ("qwen", "auto"):
             reply = self._ask_local(text, images, job, force_no_think=(mode == "auto"))  # Quick: never thinks
             if job and job["stopped"]:
@@ -2465,6 +2768,127 @@ class Api:
         if mode == "polish":
             return self._polish(sid, text, stop)
         return self._one_shot(text, AURA_MODEL, "Claude", _claude_session(sid), CLAUDE_TIMEOUTS["claude"], stop)
+
+    def _ask_ollama(self, text, model, job):
+        """One message to another model installed in Ollama (plain chat, streamed into the page). Returns (reply, who)."""
+        import requests
+        url = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
+        acc, last = [], 0.0
+        try:
+            body = {"model": model, "stream": True, "messages": [
+                {"role": "system", "content": "You are %s, an AI model running on the user's own PC and being used inside the Atlas desktop app. If asked who you are, say so. Answer clearly." % model.split("/")[-1]},
+                {"role": "user", "content": text}]}
+            with requests.post(url + "/api/chat", json=body, stream=True, timeout=(5, 600)) as r:
+                if r.status_code != 200:
+                    return "That model could not start (is it still installed in Ollama?).", "App"
+                for line in r.iter_lines():
+                    if job and job["stopped"]:
+                        return "Stopped.", "Note"
+                    if not line:
+                        continue
+                    try:
+                        ev = json.loads(line.decode("utf-8", "replace"))
+                    except ValueError:
+                        continue
+                    piece = (ev.get("message") or {}).get("content") or ""
+                    if piece:
+                        acc.append(piece)
+                        if job and time.time() - last > 0.12:
+                            last = time.time()
+                            e2 = {"t": "text", "text": "".join(acc)}
+                            with job["lock"]:
+                                live_state.apply(job["live"], e2)
+                                live_state.push(job["events"], e2)
+                    if ev.get("done"):
+                        break
+            return ("".join(acc).strip() or "No answer."), "Local"
+        except Exception as exc:
+            _log("ollama chat failed: " + repr(exc))
+            return "Could not reach Ollama on this PC. Is it running?", "App"
+
+    def _ask_openrouter(self, text, model_id, job):
+        """One message to an OpenRouter model (plain chat, streamed into the page). Returns (reply, who).
+        Free models share their limits with everyone and are often busy: if the chosen one is busy before it says
+        anything, a few other free models are tried automatically (the free router first)."""
+        key = _read_text(OR_KEY_FILE).strip()
+        if not key:
+            return "OpenRouter is not set up yet: no key was found on this PC.", "App"
+        gw = or_gateway.Gateway(key, build_mode=not OR_LIVE_FLAG.exists(), http=or_http.RequestsHttp())
+        cat = self.model_catalog()
+        label = {m["id"]: m["label"] for m in cat}
+        caps = {m["id"][3:]: m for m in cat if m["id"].startswith("or:")}
+        tried, queue, last_err = [], [model_id], ""
+        while queue and len(tried) < 4:
+            mid = queue.pop(0)
+            if mid in tried:
+                continue
+            if tried:
+                self._job_event(job, {"t": "step", "kind": "work",
+                                      "text": "%s is busy, trying %s" % (label.get("or:" + tried[-1], tried[-1]), label.get("or:" + mid, mid))})
+            tried.append(mid)
+            acc, last = [], 0.0
+            try:
+                for piece in gw.chat(mid, [{"role": "system", "content": OR_SYSTEM + _who_line(caps.get(mid))}, {"role": "user", "content": text}],
+                                     max_tokens=6000, reasoning=_or_reasoning(caps.get(mid))):
+                    if job and job["stopped"]:
+                        return "Stopped.", "Note"
+                    acc.append(piece)
+                    if job and time.time() - last > 0.12:
+                        last = time.time()
+                        ev = {"t": "text", "text": "".join(acc)}
+                        with job["lock"]:
+                            live_state.apply(job["live"], ev)
+                            live_state.push(job["events"], ev)
+                return self._or_reply("".join(acc).strip() or "No answer."), "OpenRouter"
+            except or_gateway.ModelNotAllowed:
+                return "That model is not available while Atlas is in build mode (only free models run).", "App"
+            except or_gateway.GatewayError as exc:
+                last_err = str(exc)
+                _log("openrouter %s failed: %s" % (mid, last_err))
+                busy = any(w in last_err.lower() for w in ("limit", "provider", "too long"))
+                if acc or not busy:      # already answered a part, or not a "busy" problem: do not hide it
+                    return (("".join(acc).strip() + "\n\n") if acc else "") + last_err, "App" if not acc else "OpenRouter"
+                if not queue:            # first failure: line up the others
+                    queue = ["openrouter/free"] + [c["id"][3:] for c in self.model_catalog()
+                                                   if c["id"].startswith("or:") and c["id"][3:] not in ("openrouter/free",)]
+            except Exception as exc:
+                _log("openrouter failed: " + repr(exc))
+                return "Could not reach the model. Please try again.", "App"
+        return "All the free models are busy right now. Please try again in a minute. " + last_err, "App"
+
+    @staticmethod
+    def _or_reply(reply):
+        """A complete web page in the answer is saved as a site (ROOT/sites/<time>/index.html): the preview picks the newest site up by itself."""
+        try:
+            blocks = [b for b in _HTML_BLOCK.findall(reply or "") if re.search(r"<html|<!doctype", b, re.I)]
+            if not blocks:
+                return reply
+            folder = ROOT / "sites" / ("chat-site-" + time.strftime("%Y%m%d-%H%M%S"))
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "index.html").write_text(blocks[-1].strip() + "\n", encoding="utf-8")
+            return reply + "\n\n*Saved as a website and opened in the preview.*"
+        except Exception as exc:
+            _log("could not save the page from the answer: " + repr(exc))
+            return reply
+
+    def model_catalog(self, refresh=False) -> list:
+        """The picker list: Claude (your account), this PC, OpenRouter (free while building)."""
+        try:
+            models = None if refresh else or_models.load_cached(OR_CACHE)
+            if models is None:
+                key = _read_text(OR_KEY_FILE).strip()
+                if key:
+                    try:
+                        gw = or_gateway.Gateway(key, build_mode=not OR_LIVE_FLAG.exists(), http=or_http.RequestsHttp())
+                        models = gw.models(refresh=True)
+                        or_models.save_cached(OR_CACHE, models)
+                    except Exception as exc:
+                        _log("model list failed: " + repr(exc))
+                        models = or_models.load_cached(OR_CACHE, 10 ** 9)
+            return or_models.build_catalog(models or [], _ollama_models())
+        except Exception as exc:
+            _log("model_catalog failed: " + repr(exc))
+            return or_models.build_catalog([], _ollama_models())
 
     @staticmethod
     def _save_answer(sid, reply, who) -> None:
@@ -3074,12 +3498,13 @@ class Api:
             _log("side_ask failed: " + repr(exc))
             return {"ok": False, "error": TRY_AGAIN}
 
-    def set_think(self, level) -> dict:
-        """The page's Thinking switch: off / low / medium / high (applies from the next message)."""
+    def set_think(self, level, on=True) -> dict:
+        """The page's Effort level plus the Thinking on/off switch (applies from the next message)."""
         level = str(level or "").lower()
         if level in THINK_LEVELS:
             _THINK["level"] = level
-        return {"ok": True, "level": _THINK["level"]}
+        _THINK["on"] = bool(on)
+        return {"ok": True, "level": _THINK["level"], "on": _THINK["on"]}
 
     def update_notice(self) -> str:
         """The version Atlas was just updated to (once, right after the restart), else ''."""
@@ -3091,8 +3516,8 @@ class Api:
         """The chat's running process, started if needed. Returns its state dict, or None.
         mode "claude" = Atlas (Sonnet, the Thinking switch applies); "auto" = Quick (Haiku, never thinks).
         Switching between them restarts the process; the same conversation is resumed."""
-        model = QUICK_MODEL if mode == "auto" else AURA_MODEL
-        level = "off" if mode == "auto" else _THINK["level"]
+        model = CLAUDE_MODE_MODELS.get(mode, AURA_MODEL)
+        level = "off" if mode == "auto" else _think_level()
         with self._chats_lock:
             st = self._chats.get(sid)
             if st and st["proc"].poll() is None:
@@ -3107,7 +3532,7 @@ class Api:
                 return None
             cmd = ([exe, "-p", "--input-format", "stream-json", "--output-format", "stream-json",
                     "--verbose", "--include-partial-messages", "--permission-mode", "bypassPermissions",
-                    "--model", model, "--append-system-prompt", _persona(),
+                    "--model", model, "--append-system-prompt", _persona(mode),
                     "--disallowedTools", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode",
                     "--settings", UNDO_SETTINGS]
                    + _effort_args(level) + _claude_session(sid))
@@ -3479,7 +3904,7 @@ class Api:
                 _log("could not save user message: " + repr(exc))
             st = None
             for attempt in (1, 2):  # one automatic retry: if the process died, start a fresh one
-                st = self._claude_proc(sid, "auto" if mode == "auto" and not CLOUD_ONLY else "claude")
+                st = self._claude_proc(sid, mode if mode in CLAUDE_MODE_MODELS and not CLOUD_ONLY else "claude")
                 if st is None:
                     self._save_answer(sid, NOT_SET_UP, "App")
                     return {"ok": False, "error": NOT_SET_UP}
@@ -3619,6 +4044,83 @@ class Api:
                 s.server_close()
             except Exception:
                 pass
+
+    # ---- workspace pane: Files and Terminal tabs ----
+    def files_list(self, path="") -> dict:
+        """Folder contents for the Files tab. Stays inside the user's own folder (default: the Atlas folder)."""
+        try:
+            home = Path.home().resolve()
+            p = Path(str(path)) if path else ROOT
+            try:
+                p = p.resolve()
+            except Exception:
+                p = ROOT
+            if not p.is_dir():
+                p = p.parent if p.parent.is_dir() else ROOT
+            if home not in (p, *p.parents):
+                p = ROOT
+            rows = []
+            for e in p.iterdir():
+                n = e.name
+                if n.lower() in _HIDE_DIRS or n.startswith("."):
+                    continue
+                try:
+                    st = e.stat()
+                    d = e.is_dir()
+                except OSError:
+                    continue
+                rows.append({"name": n, "dir": d, "size": 0 if d else st.st_size, "t": st.st_mtime})
+            rows.sort(key=lambda r: (not r["dir"], r["name"].lower()))
+            up = str(p.parent) if p != home and home in p.parents else ""
+            return {"path": str(p), "name": p.name or str(p), "parent": up, "entries": rows[:600], "more": max(0, len(rows) - 600)}
+        except Exception as exc:
+            _log("files_list failed: " + repr(exc))
+            return {"path": "", "name": "", "parent": "", "entries": [], "error": "Could not read that folder."}
+
+    def file_open(self, path) -> dict:
+        """Pages, pictures and PDFs show in the Browser tab (a local address is returned); anything else opens in its own program."""
+        try:
+            p = Path(str(path)).resolve()
+            if not p.is_file() or Path.home().resolve() not in p.parents:
+                return {"status": "That file is not available."}
+            if p.suffix.lower() in (".html", ".htm", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".pdf", ".txt", ".md", ".json"):
+                return {"status": "show", "url": _media_url(p)}
+            os.startfile(str(p))
+            return {"status": "Opened."}
+        except Exception as exc:
+            _log("file_open failed: " + repr(exc))
+            return {"status": "Could not open that file."}
+
+    def file_reveal(self, path) -> dict:
+        """Show a file or folder in Windows Explorer."""
+        try:
+            p = Path(str(path)).resolve()
+            if Path.home().resolve() not in (p, *p.parents):
+                return {"status": "Not available."}
+            if p.is_dir():
+                os.startfile(str(p))
+            else:
+                subprocess.Popen(["explorer", "/select,", str(p)])
+            return {"status": "Opened."}
+        except Exception as exc:
+            _log("file_reveal failed: " + repr(exc))
+            return {"status": "Could not open it."}
+
+    def shell_start(self, cols=100, rows=24, cwd="") -> dict:
+        return _SHELL.start(cols, rows, cwd or ROOT)
+
+    def shell_read(self) -> str:
+        return _SHELL.read()
+
+    def shell_write(self, data) -> None:
+        _SHELL.write(data)
+
+    def shell_resize(self, cols, rows) -> None:
+        _SHELL.resize(cols, rows)
+
+    def shell_restart(self) -> dict:
+        _SHELL.stop()
+        return {"status": "ok"}
 
     # ---- hidden terminal mode (ConPTY via pywinpty) ----
     def term_start(self, cols: int = 100, rows: int = 30) -> dict:

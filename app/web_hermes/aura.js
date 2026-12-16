@@ -117,13 +117,19 @@
   var noop = function () {};
   var calmMotion = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 
+  var G_CLAUDE = "Anthropic", G_PC = "Local";
   var MODES = [
-    { id: "claude", label: "Atlas", tip: "Smart and thorough: Atlas plans carefully and does the work" },
-    { id: "auto", label: "Quick", tip: "Fast and light: Atlas answers quickly, without long thinking" },
-    { id: "qwen", label: "Local", tip: "Runs only on this PC, free" },
-    { id: "polish", label: "Polish", tip: "Atlas makes the website of this chat look great" }
+    { id: "atlas", label: "Atlas", full: "Atlas", tip: "Sonnet 5.5 plus Qwen on this PC, the all-round helper", group: "Atlas" },
+    { id: "fable", label: "Fable 5.2", full: "Claude Fable 5.2", tip: "Newest and strongest, for the hardest work", group: G_CLAUDE },
+    { id: "opus", label: "Opus 5.5", full: "Claude Opus 5.5", tip: "Deep and careful, for big jobs", group: G_CLAUDE },
+    { id: "claude", label: "Sonnet 5.5", full: "Claude Sonnet 5.5", tip: "Smart and quick, the everyday choice", group: G_CLAUDE },
+    { id: "auto", label: "Haiku 5.5", full: "Claude Haiku 5.5", tip: "Fastest, for light tasks (no thinking)", group: G_CLAUDE },
+    { id: "qwen", label: "Qwen 3.8", tip: "Runs on this PC, free and private", group: G_PC }
   ];
-  var mode = "claude";
+  var mode = "atlas";
+  function isChatMode(m) { return m === "atlas" || m === "claude" || m === "auto" || m === "opus" || m === "fable"; } // Claude chats stream; the others run as jobs
+  function isOlMode(m) { return String(m).indexOf("ol:") === 0; }                    // another model installed on this PC (Ollama)
+  function isOrMode(m) { return String(m).indexOf("or:") === 0; }                    // an OpenRouter model
 
   function uiLog(m) { try { if (api && api.ui_log) api.ui_log(String(m)); } catch (x) { /* ignore */ } }
   window.addEventListener("error", function (e) { uiLog("JS error: " + e.message + " @" + (e.lineno || "?")); });
@@ -1435,8 +1441,11 @@
   var SLASH = [
     { n: "btw", a: "<question>", d: "Ask a quick side question. Your chat and any running work stay untouched.", args: true },
     { n: "new", al: ["clear"], d: "Start a new chat" },
-    { n: "mode", a: "aura | quick | local | polish", d: "Switch mode", args: true },
-    { n: "think", al: ["effort"], a: "off | low | medium | high", d: "Change how much Atlas thinks", args: true },
+    { n: "mode", a: "fable | opus | sonnet | haiku | qwen | <model name>", d: "Switch model", args: true },
+    { n: "effort", al: ["think"], a: "low | medium | high | max | on | off", d: "Change how hard the model works", args: true },
+    { n: "files", d: "Open the Files tab" },
+    { n: "terminal", al: ["shell"], d: "Open the Terminal tab" },
+    { n: "browser", d: "Open the Browser tab" },
     { n: "chats", al: ["resume", "search"], d: "Open your chat history" },
     { n: "copy", d: "Copy Atlas's last answer" },
     { n: "project", a: "<name>", d: "Put this chat in a project (empty = take it out)", args: true },
@@ -1505,20 +1514,33 @@
     btw: function (q) { cardClose(); sideOpen({ ask: q }); },
     "new": function () { if (!api) { toast("One moment, still loading."); return; } newChat().then(freshStart); },
     mode: function (arg) {
-      var id = { aura: "claude", quick: "auto", local: "qwen", polish: "polish" }[String(arg).toLowerCase()], picked = null;
-      MODES.forEach(function (m) { if (m.id === id) picked = m; });
-      if (!picked) { toast("Modes: aura, quick, local, polish."); return; }
-      setMode(picked); toast("Mode: " + picked.label + ".");
+      var q = String(arg).toLowerCase().trim(), picked = null;
+      var alias = { aura: "atlas", atlas: "atlas", sonnet: "claude", quick: "auto", haiku: "auto", local: "qwen", opus: "opus", fable: "fable" }[q];
+      MODES.forEach(function (m) {
+        if (picked) return;
+        if (m.id === q || m.id === alias) picked = m;
+      });
+      if (!picked && q) MODES.forEach(function (m) { if (!picked && m.label.toLowerCase().indexOf(q) >= 0) picked = m; });
+      if (!picked) { toast("Pick a model from the list under the box, or type /mode fable, opus, sonnet, haiku or part of a model name."); return; }
+      setMode(picked); toast("Model: " + picked.label + ".");
     },
-    think: function (arg) {
-      var lv = String(arg).toLowerCase();
-      if (mode === "auto") { toast("Quick never thinks."); return; }
+    effort: function (arg) {
+      var lv = String(arg).toLowerCase().replace(/[\s-]+/g, ""); if (lv === "xhigh" || lv === "extra" || lv === "extrahigh") lv = "high";
+      if (lv === "on" || lv === "off") {
+        if (thinkLocked()) { toast("This model has no thinking switch."); return; }
+        thinkOn = lv === "on"; try { localStorage.setItem("auraThinkOn", thinkOn ? "1" : "0"); } catch (e) { /* ignore */ }
+        paintThink(); pushThink(); toast("Thinking " + lv + "."); return;
+      }
+      if (effortLocked() && mode !== "polish") { toast("This model has no effort levels."); return; }
       if (mode === "polish") { toast("Polish always works at full strength."); return; }
-      if (THINK_STEPS.indexOf(lv) < 0) { toast("Thinking is " + thinkLevel + ". Use /think off, low, medium or high."); return; }
+      if (THINK_STEPS.indexOf(lv) < 0) { toast("Effort is " + EFFORT_NAME[thinkLevel] + ". Use /effort low, medium, high or max (or on / off for thinking)."); return; }
       thinkLevel = lv;
-      try { localStorage.setItem("auraThink", lv); } catch (e) { /* ignore */ }
-      paintThink(); pushThink(); toast("Thinking: " + lv + ".");
+      try { localStorage.setItem("auraEffort", lv); } catch (e) { /* ignore */ }
+      paintThink(); pushThink(); toast("Effort: " + EFFORT_NAME[lv] + ".");
     },
+    files: function () { openPaneTab("files"); },
+    terminal: function () { openPaneTab("term"); },
+    browser: function () { openPaneTab("browser"); },
     chats: function () { histOpen(); },
     project: function (arg) {
       if (!api || !currentId) { toast("Open a chat first."); return; }
@@ -1751,12 +1773,20 @@
       d.appendChild(im); d.appendChild(x); el.appendChild(d);
     });
     docs.forEach(function (f, i) {
-      var d = document.createElement("div"); d.className = "th doc";
-      var n = document.createElement("span"); n.textContent = f.name; n.title = f.path;
+      var kind = f.folder ? "folder" : f.link ? "link" : "file";
+      var ext = kind === "file" ? (String(f.name).split(".").length > 1 ? String(f.name).split(".").pop().slice(0, 4).toUpperCase() : "FILE") : kind === "folder" ? "Folder" : "Link";
+      var d = document.createElement("div"); d.className = "th doc " + kind;
+      var ic = document.createElement("span"); ic.className = "doc-ic"; ic.setAttribute("aria-hidden", "true");
+      ic.innerHTML = '<svg viewBox="0 0 24 24">' + ({ file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
+        folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+        link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>' })[kind] + '</svg>';
+      var t = document.createElement("span"); t.className = "doc-t"; t.title = f.path;
+      var n = document.createElement("b"); n.textContent = f.name; var sub = document.createElement("small"); sub.textContent = ext;
+      t.appendChild(n); t.appendChild(sub);
       var x = document.createElement("button"); x.type = "button"; x.textContent = "\u00d7";
-      x.title = "Remove file"; x.setAttribute("aria-label", "Remove file " + f.name);
+      x.title = "Remove"; x.setAttribute("aria-label", "Remove " + f.name);
       x.addEventListener("click", function () { docs.splice(i, 1); renderThumbs(); focusInput(); });
-      d.appendChild(n); d.appendChild(x); el.appendChild(d);
+      d.appendChild(ic); d.appendChild(t); d.appendChild(x); el.appendChild(d);
     });
   }
   /* Any other file (text, code, PDF, zip...): remember where it is; the assistant reads it from that path. */
@@ -1932,13 +1962,16 @@
       if (finished) return;
       if (raf) { cancelAnimationFrame(raf); flush(); } // draw the last text first
       if (cur && !cur.textContent.trim() && cur.parentNode) cur.parentNode.remove(); // never leave an empty bubble
+      // a job that streamed its answer (OpenRouter models) already shows it: put the final text into THAT bubble, do not add a second one
+      var streamed = !!(kind === "job" && cur && cur.parentNode && cur.textContent.trim() && e.t === "done" && !e.error && !e.note && e.text);
+      if (streamed) renderRich(cur, e.text);
       if (kind === "job") st.settle(); // the progress block stays as one quiet summary line above the answer
       var keepDt = (kind === "aura" && dt && dt.count()) ? dt.detach() : null; // Atlas mode: the log stays under the answer
       close(false);
       if (e.t === "closed") addBubble("assistant", "Atlas stopped unexpectedly. Please send your message again.", "error");
       else if (e.note) addBubble("assistant", e.text || "Stopped.", "note");
       else if (e.error) addBubble("assistant", e.text || "Something went wrong. Please try again.", "error");
-      else if (kind === "job") addBubble("assistant", e.text || "No answer.");
+      else if (kind === "job" && !streamed) addBubble("assistant", e.text || "No answer.");
       if (keepDt) { var ua = turnAnchor(); if (ua) ua.after(keepDt); else messagesEl.insertBefore(keepDt, messagesEl.firstChild); }
       if (kind === "aura") bgWatchAdd(sid); // a background job may still run: watch for Atlas's reaction
       if (e.undo && !e.error && e.t === "done") addUndo(sid, e.undo);
@@ -2061,7 +2094,7 @@
     } else { // the chat is not on screen: start it quietly (the dot in the chat list shows it works)
       pushThink();
       var m = q.mode, imgs = q.images.length ? q.images : null;
-      ((m === "claude" || m === "auto") ? api.chat_send(q.sid, q.text, imgs, m, !!q.now) : api.job_start(q.sid, q.text, m, imgs, !!q.now)).then(function (r) {
+      (isChatMode(m) ? api.chat_send(q.sid, q.text, imgs, m, !!q.now) : api.job_start(q.sid, q.text, m, imgs, !!q.now)).then(function (r) {
         if (r && r.ok) setRunning(q.sid, true); else toast((r && r.error) || "A queued message could not start.");
       }).catch(noop);
     }
@@ -2407,7 +2440,9 @@
     input.dispatchEvent(new Event("input")); // re-sizes the box and resets the send button colour
     if (files.length) {
       shown = (shown + "\nAttached: " + files.map(function (f) { return f.name; }).join(", ")).trim();
-      text = (text + "\n\n[Attached files. Read them from these paths:\n" + files.map(function (f) { return f.path; }).join("\n") + "]").trim();
+      var fl = files.filter(function (f) { return !f.link; }), lk = files.filter(function (f) { return f.link; });
+      if (fl.length) text = (text + "\n\n[Attached files. Read them from these paths:\n" + fl.map(function (f) { return f.path + (f.folder ? " (a folder: look through it)" : ""); }).join("\n") + "]").trim();
+      if (lk.length) text = (text + "\n\n[Links to open and read:\n" + lk.map(function (f) { return f.path; }).join("\n") + "]").trim();
     }
     if (rawQuotes.length) { // quoted parts go first, as "> ..." lines (shown as quote blocks)
       var qtxt = rawQuotes.map(function (t) { return "> " + t; }).join("\n");
@@ -2426,10 +2461,10 @@
      Either way the answer is saved into THIS chat, even if you switch to another one meanwhile. */
   function startWork(sid, m, text, images, now) {
     pushThink();
-    var v = attachRun(sid, { kind: (m === "claude" || m === "auto") ? "aura" : "job", elapsed: 0, items: [],
+    var v = attachRun(sid, { kind: (m === "atlas" || m === "claude" || m === "auto") ? "aura" : "job", elapsed: 0, items: [],
                              phase: m === "polish" ? "polish" : (images.length ? "look" : "think") });
     var imgs = images.length ? images : null;
-    ((m === "claude" || m === "auto") ? api.chat_send(sid, text, imgs, m, !!now) : api.job_start(sid, text, m, imgs, !!now)).then(function (r) {
+    (isChatMode(m) ? api.chat_send(sid, text, imgs, m, !!now) : api.job_start(sid, text, m, imgs, !!now)).then(function (r) {
       if (!r || !r.ok) { v.fail((r && r.error) || "Atlas could not start. Please try again."); return; }
       if (v.stopped()) api.chat_stop(sid).catch(noop); // Stop was pressed while it was starting
       v.start();
@@ -2438,33 +2473,80 @@
 
 
   /* ---------- modes ---------- */
-  /* ---------- thinking switch (Off / Low / Medium / High) ---------- */
-  var THINK_STEPS = ["off", "low", "medium", "high"], thinkLevel = "medium";
-  try { var tl0 = localStorage.getItem("auraThink"); if (THINK_STEPS.indexOf(tl0) >= 0) thinkLevel = tl0; } catch (e) {}
-  function thinkIsOff() { return mode === "auto" || (mode !== "polish" && thinkLevel === "off"); } // Quick never thinks; Off means off
+  /* ---------- effort + thinking: ONE button with a small menu (Thinking switch on top, Claude's effort levels below) ---------- */
+  var THINK_STEPS = ["low", "medium", "high", "max"], thinkLevel = "medium", thinkOn = true;
+  var EFFORT_NAME = { low: "Low", medium: "Medium", high: "High", max: "Max" };
+  var EFFORT_DESC = { low: "Fastest, for simple questions", medium: "Balanced speed and depth", high: "Deeper reasoning for harder work", max: "Most thorough, slowest" };
+  try { var tl0 = localStorage.getItem("auraEffort"); if (tl0 === "xhigh") tl0 = "high"; if (THINK_STEPS.indexOf(tl0) >= 0) thinkLevel = tl0; } catch (e) {}
+  try { thinkOn = localStorage.getItem("auraThinkOn") !== "0"; } catch (e) {}
+  function orCap(k) { var p = document.querySelector('#pills .pill[data-id="' + String(mode).replace(/"/g, "") + '"]'); return !!(p && p.dataset[k]); } // what this OpenRouter model really supports
+  function effortLocked() { return mode === "auto" || mode === "qwen" || mode === "polish" || isOlMode(mode) || (isOrMode(mode) && !orCap("effort")); } // Haiku and the local model have no effort levels; OpenRouter models only if they list it
+  function thinkLocked() { return mode === "auto" || mode === "polish" || isOlMode(mode) || (isOrMode(mode) && !orCap("think")); }                       // Haiku never thinks, Polish always thinks; OpenRouter models only if they can reason
+  function thinkIsOff() { return mode === "auto" || (isOrMode(mode) && !orCap("think")) || (mode !== "polish" && !thinkOn && !thinkLocked()); }
   function paintThink() {
     var b = $("thinkBtn"); if (!b) return;
-    var locked = mode === "auto" || mode === "polish";
-    var lv = mode === "auto" ? "off" : mode === "polish" ? "high" : thinkLevel;
-    var name = lv.charAt(0).toUpperCase() + lv.slice(1), n = THINK_STEPS.indexOf(lv); // bars lit: off 0, low 1, medium 2, high 3
-    b.innerHTML = '<span class="tk-l">Thinking</span><span class="tk-m" aria-hidden="true"><i' + (n > 0 ? ' class="on"' : '') + '></i><i' +
-      (n > 1 ? ' class="on"' : '') + '></i><i' + (n > 2 ? ' class="on"' : '') + '></i></span><span class="tk-v">' + name + '</span>';
-    b.setAttribute("aria-label", "Thinking: " + name + (locked ? "" : ". Click to change."));
-    b.classList.toggle("on", lv !== "off");
-    b.disabled = locked;
-    b.title = mode === "auto" ? "Quick never thinks" : mode === "polish" ? "Polish always thinks" : "Click to change how much Atlas thinks";
+    var all = effortLocked() && thinkLocked();
+    var txt, lbl;
+    if (mode === "polish") { lbl = "Effort"; txt = "High"; }
+    else if (all) { lbl = "Effort"; txt = "Auto"; }
+    else if (effortLocked()) { lbl = "Thinking"; txt = thinkOn ? "Thinking" : "Thinking off"; }       // only the switch (local model, or an OpenRouter model that reasons but has no levels)
+    else { lbl = "Effort"; txt = (isOrMode(mode) ? ORLV[thinkLevel] : EFFORT_NAME[thinkLevel]) + (thinkOn || thinkLocked() ? "" : " \u00b7 off"); }
+    b.innerHTML = '<span class="tk-v">' + txt + '</span>' + (all ? "" : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>');
+    b.setAttribute("aria-label", lbl + ": " + txt + (all ? "" : ". Click to change."));
+    b.classList.toggle("on", !all);
+    b.disabled = all;
+    b.title = mode === "auto" ? "Haiku has no effort levels and never thinks" : isOrMode(mode) && all ? "This model has no effort or thinking setting" : mode === "polish" ? "Polish always works at high effort" : "Effort and thinking";
+    if (all) closeEff();
+  }
+  var ORLV = { low: "Low", medium: "Medium", high: "High", max: "High" };   // OpenRouter models take low / medium / high
+  function effMenuEl() { return $("effMenu"); }
+  function closeEff() {
+    var m = effMenuEl(), b = $("thinkBtn"); if (!m || m.hidden) return;
+    m.classList.remove("in"); if (b) b.setAttribute("aria-expanded", "false");
+    setTimeout(function () { if (!m.classList.contains("in")) m.hidden = true; }, 150);
+  }
+  var CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+  function openEff() {
+    var m = effMenuEl(), b = $("thinkBtn"); if (!m || b.disabled) return;
+    m.innerHTML = "";
+    if (!thinkLocked()) {
+      var sw = document.createElement("button");
+      sw.type = "button"; sw.className = "eff-think"; sw.setAttribute("role", "menuitemcheckbox"); sw.setAttribute("aria-checked", thinkOn ? "true" : "false");
+      sw.innerHTML = '<span><b>Thinking</b><small>Off is faster, with shorter reasoning</small></span><span class="tk-sw" aria-hidden="true"><i></i></span>';
+      sw.addEventListener("click", function () {
+        thinkOn = !thinkOn;
+        try { localStorage.setItem("auraThinkOn", thinkOn ? "1" : "0"); } catch (e) {}
+        sw.setAttribute("aria-checked", thinkOn ? "true" : "false"); paintThink(); pushThink();
+      });
+      m.appendChild(sw);
+    }
+    if (!effortLocked()) {
+      var hd = document.createElement("div"); hd.className = "mode-group"; hd.textContent = "Effort"; m.appendChild(hd);
+      (isOrMode(mode) ? ["low", "medium", "high"] : THINK_STEPS).forEach(function (k) {
+        var it = document.createElement("button");
+        it.type = "button"; it.className = "mode-item"; it.setAttribute("role", "menuitemradio");
+        it.setAttribute("aria-checked", (isOrMode(mode) ? ORLV[thinkLevel] === EFFORT_NAME[k] : k === thinkLevel) ? "true" : "false");
+        it.innerHTML = '<span><b>' + EFFORT_NAME[k] + '</b><small>' + EFFORT_DESC[k] + '</small></span>' + CHECK;
+        it.addEventListener("click", function () {
+          thinkLevel = k;
+          try { localStorage.setItem("auraEffort", k); } catch (e) {}
+          paintThink(); pushThink(); closeEff(); b.focus();
+        });
+        m.appendChild(it);
+      });
+    }
+    m.hidden = false; b.setAttribute("aria-expanded", "true");
+    void m.offsetWidth; m.classList.add("in");
   }
   function pushThink() {
-    try { if (api && api.set_think) api.set_think(thinkLevel); } catch (e) {}
+    try { if (api && api.set_think) api.set_think(thinkLevel, thinkOn); } catch (e) {}
     try { if (api && api.set_notify) api.set_notify(!!settings.notify); } catch (e) {}
   }
   (function initThink() {
     var b = $("thinkBtn"); if (!b) return;
-    b.addEventListener("click", function () {
-      thinkLevel = THINK_STEPS[(THINK_STEPS.indexOf(thinkLevel) + 1) % THINK_STEPS.length];
-      try { localStorage.setItem("auraThink", thinkLevel); } catch (e) {}
-      paintThink(); pushThink();
-    });
+    b.addEventListener("click", function (e) { e.stopPropagation(); var m = effMenuEl(); if (m && !m.hidden && m.classList.contains("in")) closeEff(); else openEff(); });
+    document.addEventListener("click", function (e) { var m = effMenuEl(); if (m && !m.hidden && !m.contains(e.target)) closeEff(); });
+    document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeEff(); });
     paintThink();
   })();
 
@@ -2477,6 +2559,12 @@
       b.textContent = m.label;
       b.title = m.tip;
       b.dataset.id = m.id;
+      b.dataset.group = m.group || "";
+      b.dataset.full = m.full || m.label;
+      b.dataset.meta = m.meta || "";
+      b.dataset.compact = m.compact ? "1" : "";
+      b.dataset.prov = m.prov || (m.group === G_CLAUDE ? "Anthropic" : m.group === G_PC ? "Local" : m.group === "Atlas" ? "Atlas" : "");
+      b.dataset.think = m.think ? "1" : ""; b.dataset.effort = m.effort ? "1" : "";
       b.setAttribute("aria-pressed", m.id === mode ? "true" : "false");
       b.addEventListener("click", function () { setMode(m); });
       wrap.appendChild(b);
@@ -2569,6 +2657,7 @@
   function paneOpen() { return pane.classList.contains("open"); }
   function setPaneOpen(on) {
     pane.classList.toggle("open", on);
+    if (on && window.loadStartSites) setTimeout(window.loadStartSites, 0);
     $("pvTab").hidden = on;
     var tg = $("paneToggle");
     tg.classList.toggle("on", on);
@@ -2585,11 +2674,19 @@
   frame.addEventListener("load", function () { if (frame.getAttribute("src") !== "about:blank") setLoading(false); });
 
   function loadInFrame(u) {
+    if (window.pvSetTab && pane.dataset.tab && pane.dataset.tab !== "browser") window.pvSetTab("browser");
     ovHide();
     $("pvBlocked").hidden = true; $("pvStart").hidden = true; frame.hidden = false;
     setLoading(true);
     frame.src = "about:blank"; // forces a real reload, even for the same address
-    setTimeout(function () { frame.src = u; }, 30);
+    setTimeout(function () {
+      /* an app on this PC (localhost): never show a cached copy of an older run on the same address */
+      var t = u;
+      if (/^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/i.test(u) && !/[?&]_aura=/.test(u)) {
+        t = u.replace(/#.*$/, "") + (u.indexOf("?") < 0 ? "?" : "&") + "_aura=" + Date.now() + (u.indexOf("#") >= 0 ? u.slice(u.indexOf("#")) : "");
+      }
+      frame.src = t;
+    }, 30);
   }
 
   /* ---- video control: Atlas can play / pause / mute the YouTube video in the pane and read its REAL state ---- */
@@ -2693,7 +2790,9 @@
     return u;
   }
   function navigate(u, push) {
+    if (window.pvSetTab && pane.dataset.tab && pane.dataset.tab !== "browser") window.pvSetTab("browser");
     u = unwrapBing(u);
+    if (window.noteVisit) window.noteVisit(u);
     var seq = ++navSeq;
     setPaneOpen(true); curUrl = u; syncSiteBar();
     if (push !== false) { hist = hist.slice(0, hpos + 1); hist.push(u); hpos = hist.length - 1; }
@@ -2714,6 +2813,7 @@
   }
   function siteVer(r) { return r ? (r.stamp || r.mtime) : 0; }
   var settleTimer = null;
+  var noticeVer = "";
   function showSite(r, force) {
     if (!force && lastSite && lastSite.path === r.path && siteVer(lastSite) === siteVer(r) && paneOpen()) return;
     if (!force && r.settled === false && api) { // files are still being written: wait until they stop, then show
@@ -2727,6 +2827,11 @@
     if (!same) sitePage = "";
     lastSite = r;
     if (currentId && api && r.path) api.remember_site(currentId, r.path).catch(noop);
+    if (!force && !paneOpen()) {   // never pop the pane open by itself: just say it is ready (once per change)
+      var ver = r.path + "|" + siteVer(r);
+      if (ver !== noticeVer) { noticeVer = ver; toast("A website is ready. Open the preview panel to see it."); }
+      return;
+    }
     var target = same && sitePage && sitePage.toLowerCase() !== String(r.name || "").toLowerCase() ? r.url.replace(/[^\/]*$/, "") + encPath(sitePage) : r.url;
     navigate(target + "?t=" + Date.now(), !same);
     loadPages();
@@ -2750,10 +2855,9 @@
   }
   function siteBase() { return lastSite ? String(lastSite.url).replace(/[^\/]*$/, "") : ""; }
   function showingSite() { return lastSite && curUrl.indexOf(siteBase()) === 0; }
-  function openBrowser() {
-    if (showingSite()) { showSite(lastSite, true); return; }
-    if (curUrl) { navigate(curUrl, false); return; }
-    setPaneOpen(true); setTimeout(function () { $("pvAddr").focus(); }, 60);
+  function openBrowser() {   // opening the panel never loads anything by itself: it asks what to open
+    setPaneOpen(true);
+    if (window.pvSetTab) window.pvSetTab("choose");
   }
   function closeBrowser() { navSeq++; ovHide(); setLoading(false); setPaneOpen(false); }
 
@@ -2768,8 +2872,22 @@
   var DEV_SIZE = { phone: [390, 844, 1.4], tablet: [768, 1024, 1] }; // width, height, biggest zoom
   var DEV_NAME = { phone: "Phone", tablet: "Tablet" };
   var BEZEL = 12; // px of frame around the screen (also in aura.css)
+  var DESK_W = 1280; // Desktop view: the page is laid out this wide, then shrunk to fit a narrow pane
+  var lastDs = "";
   function fitDevice() {
     var d = DEV_SIZE[pane.dataset.dev], box = pane.querySelector(".pv-body");
+    if (box && box.clientWidth) {
+      var ds = d ? 1 : Math.max(0.3, Math.min(1, box.clientWidth / DESK_W)), dsTxt = ds.toFixed(4);
+      if (dsTxt !== lastDs) { // only touch styles when the scale really changed (resize fires often)
+        lastDs = dsTxt;
+        pane.style.setProperty("--dsk-s", dsTxt);
+        pane.classList.toggle("dsk-scaled", ds < 0.999);
+        var db = pane.querySelector('.ps-dev button[data-dev="desktop"]'), zm = $("psZoom");
+        var tip = ds < 0.999 ? "Desktop size (" + DESK_W + " px wide, shown at " + Math.round(ds * 100) + "%)" : "Desktop size";
+        if (db) { db.title = tip; db.setAttribute("aria-label", tip); }
+        if (zm) zm.textContent = Math.round(ds * 100) + "%";
+      }
+    }
     if (!d || !box || !box.clientWidth) return;
     var land = pane.dataset.rot === "1", w = land ? d[1] : d[0], h = land ? d[0] : d[1];
     var s = Math.max(0.2, Math.min(d[2], (box.clientWidth - 56) / (w + BEZEL * 2), (box.clientHeight - 92) / (h + BEZEL * 2)));
@@ -2779,8 +2897,10 @@
     var cap = $("pvCap");
     if (cap) cap.textContent = DEV_NAME[pane.dataset.dev] + (land ? " (landscape)" : "") + "  ·  " + w + " × " + h + "  ·  " + Math.round(s * 100) + "%";
   }
-  window.addEventListener("resize", fitDevice);
-  if (window.ResizeObserver) new ResizeObserver(fitDevice).observe(document.querySelector(".pv-body"));
+  var fitQueued = false; // resize + ResizeObserver both fire while dragging: measure once per frame
+  function fitSoon() { if (fitQueued) return; fitQueued = true; requestAnimationFrame(function () { fitQueued = false; fitDevice(); }); }
+  window.addEventListener("resize", fitSoon);
+  if (window.ResizeObserver) new ResizeObserver(fitSoon).observe(document.querySelector(".pv-body"));
   function devPop() { pane.classList.remove("dev-pop"); void pane.offsetWidth; pane.classList.add("dev-pop"); }
   function setDevice(d) {
     if (pane.dataset.dev !== d) devPop();
@@ -2794,7 +2914,8 @@
     var bar = document.createElement("div"); bar.className = "pv-site"; bar.setAttribute("role", "toolbar"); bar.setAttribute("aria-label", "Preview tools");
     var html = '<span class="ps-kick">PREVIEW</span><span class="ps-name" id="psName"></span><span class="ps-fill"></span><div class="ps-dev" role="group" aria-label="Screen size">';
     DEVS.forEach(function (d) { html += '<button type="button" data-dev="' + d[0] + '" title="' + d[1] + ' size" aria-label="' + d[1] + ' size" aria-pressed="false">' + d[2] + '</button>'; });
-    html += '</div><button type="button" class="ps-rot" id="psRot" title="Rotate the device" aria-label="Rotate the device" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v4.5h-4.5"/></svg></button><button type="button" class="ps-auto ps-tool" id="psPick" title="Click a part of the site, then say what to change" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10z"/><path d="M13.5 7.5l3 3"/></svg><span>Edit</span></button>' +
+    html += '</div><span class="ps-zoom" id="psZoom" aria-hidden="true"></span><button type="button" class="ps-rot" id="psRot" title="Rotate the device" aria-label="Rotate the device" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v4.5h-4.5"/></svg></button><button type="button" class="ps-auto ps-tool" id="psPick" title="Click a part of the site, then say what to change" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10z"/><path d="M13.5 7.5l3 3"/></svg><span>Edit</span></button>' +
+      '<button type="button" class="ps-auto ps-tool" id="psNote" title="Leave comments on parts of the page, then send them all to Atlas" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><span>Comment</span></button>' +
       '<button type="button" class="ps-auto ps-tool" id="psPub" title="Put this site online (you confirm by pressing Enter)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 2.5 14.4 0 17M12 3.5c-2.5 2.6-2.5 14.4 0 17"/></svg><span>Publish</span></button>' +
       '<button type="button" class="ps-auto" id="psAuto" title="Reload by itself when the site changes"><i aria-hidden="true"></i><span>Auto</span></button>';
     bar.innerHTML = html;
@@ -2828,7 +2949,7 @@
       try { localStorage.setItem("auraAutoReload", autoReload ? "on" : "off"); } catch (x) { /* ignore */ }
       toast(autoReload ? "Preview reloads by itself when the site changes." : "Auto reload is off.");
     });
-    paintAuto(); setDevice("desktop");
+    paintAuto(); lastDs = ""; setDevice("desktop");
     var pick = bar.querySelector("#psPick"), picking = false;
     function setPick(onNow) {
       picking = onNow; pick.setAttribute("aria-pressed", onNow ? "true" : "false");
@@ -2839,9 +2960,44 @@
       setPick(!picking);
       if (picking) toast("Click the part of the site you want to change (Esc to cancel).");
     });
+    var note = bar.querySelector("#psNote"), noting = false, notes = [];
+    var tray = document.createElement("div"); tray.id = "pvNotes"; tray.hidden = true;
+    tray.innerHTML = '<span class="pn-msg"></span><button type="button" id="pnClear">Clear</button><button type="button" id="pnSend">Send to Atlas</button>';
+    pane.querySelector(".pv-body").appendChild(tray);
+    function paintTray() {
+      tray.hidden = !noting && !notes.length;
+      tray.querySelector(".pn-msg").textContent = notes.length ? notes.length + (notes.length === 1 ? " comment" : " comments") : "Click anything on the page to comment";
+      tray.querySelector("#pnSend").disabled = !notes.length; tray.querySelector("#pnClear").disabled = !notes.length;
+    }
+    function setNote(onNow) {
+      if (onNow && picking) setPick(false);
+      noting = onNow; note.setAttribute("aria-pressed", onNow ? "true" : "false");
+      try { frame.contentWindow.postMessage({ aura: "annot", on: onNow }, "*"); } catch (x) { /* ignore */ }
+      paintTray();
+    }
+    note.addEventListener("click", function () {
+      if (!showingSite()) { toast("Open one of your sites in the preview first."); return; }
+      setNote(!noting);
+      if (noting) toast("Click a part of the page to leave a comment. Use Send to Atlas when you are done.");
+    });
+    tray.querySelector("#pnClear").addEventListener("click", function () { try { frame.contentWindow.postMessage({ aura: "annot-clear" }, "*"); } catch (x) { /* ignore */ } notes = []; paintTray(); });
+    tray.querySelector("#pnSend").addEventListener("click", function () {
+      if (!notes.length) return;
+      var where = lastSite && lastSite.path ? String(lastSite.path).replace(/[\\/][^\\/]*$/, "") : "the site";
+      var lines = notes.map(function (n) {
+        return n.n + ". " + n.tag + (n.text ? ' "' + n.text + '"' : "") + " (CSS: " + n.sel + ")\n   Change: " + n.comment;
+      });
+      input.value = "Please fix these things in my website (" + where + ", page " + notes[0].page + "). Each comment points at one exact element on the page:\n\n" + lines.join("\n");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      try { frame.contentWindow.postMessage({ aura: "annot-clear" }, "*"); } catch (x) { /* ignore */ }
+      notes = []; setNote(false);
+      $("sendBtn").click();
+    });
     window.addEventListener("message", function (e) {
       var d = e.data || {};
       if (!frame || e.source !== frame.contentWindow) return;
+      if (d.aura === "annots") { notes = d.items || []; paintTray(); return; }
+      if (d.aura === "page") { notes = []; noting = false; note.setAttribute("aria-pressed", "false"); paintTray(); }
       if (d.aura === "pickoff") { setPick(false); return; }
       if (d.aura === "page") {
         var pg = String(d.path || "/").replace(/^\/+/, "");
@@ -2969,17 +3125,178 @@
   });
   $("pvBlockWin").addEventListener("click", function () { if (api && curUrl) api.open_browser_window(cleanUrl(curUrl)).catch(noop); });
   $("pvBlockExt").addEventListener("click", function () { if (api && curUrl) api.open_url(cleanUrl(curUrl)).catch(noop); });
-  $("pvNewest").addEventListener("click", newestSite);
+  if ($("pvNewest")) $("pvNewest").addEventListener("click", newestSite);
   $("pvClose").addEventListener("click", closeBrowser);
   $("pvTab").addEventListener("click", openBrowser);
   $("paneToggle").addEventListener("click", function () { if (paneOpen()) closeBrowser(); else openBrowser(); });
+  /* ---------- browser start page: search, your websites, quick links ---------- */
+  function ago(t) {
+    var m = Math.max(0, Math.round((Date.now() / 1000 - t) / 60));
+    return m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " d ago";
+  }
+  function loadStartSites() {
+    var sec = $("nsSitesSec"), box = $("nsSites");
+    if (sec && api && api.recent_sites) api.recent_sites(6).then(function (list) {
+      box.innerHTML = ""; sec.hidden = !list || !list.length;
+      (list || []).forEach(function (st) {
+        var b = document.createElement("button"); b.type = "button"; b.className = "ns-site"; b.title = st.path;
+        var th = document.createElement("div"); th.className = "ns-thumb";
+        var t = document.createElement("span"); var n = document.createElement("b"); n.textContent = st.title; var d = document.createElement("small"); d.textContent = ago(st.t);
+        t.appendChild(n); t.appendChild(d); b.appendChild(th); b.appendChild(t);
+        function open() { return api.open_site(st.path).then(function (r) { if (r && r.found) return r; toast("That website is not available any more."); return null; }); }
+        b.addEventListener("click", function () { open().then(function (r) { if (r) showSite(r, true); }).catch(noop); });
+        box.appendChild(b);
+        api.open_site(st.path).then(function (r) {   // a live, scaled-down picture of the site
+          if (!r || !r.found) return;
+          var f = document.createElement("iframe"); f.src = r.url; f.tabIndex = -1; f.setAttribute("aria-hidden", "true"); f.setAttribute("sandbox", "allow-scripts allow-same-origin"); f.loading = "lazy";
+          th.appendChild(f);
+          var fit = function () { var w = th.clientWidth || 200; th.style.setProperty("--s", String(w / 1280)); };
+          fit(); requestAnimationFrame(fit); setTimeout(fit, 300);
+        }).catch(noop);
+      });
+    }).catch(noop);
+    paintRecent();
+  }
+  var VISITED_KEY = "auraVisited";
+  function getVisited() { try { return JSON.parse(localStorage.getItem(VISITED_KEY) || "[]") || []; } catch (e) { return []; } }
+  function noteVisit(u) {
+    if (!u || isLocalUrl(u) || !/^https?:/i.test(u)) return;
+    var host = String(u).replace(/^https?:\/\//i, "").split(/[\/?#]/)[0].replace(/^www\./, "");
+    var list = getVisited().filter(function (v) { return v.u !== u && v.h !== host; });
+    list.unshift({ u: u, h: host }); list = list.slice(0, 8);
+    try { localStorage.setItem(VISITED_KEY, JSON.stringify(list)); } catch (e) {}
+  }
+  function paintRecent() {
+    var sec = $("nsRecentSec"), box = $("nsRecent"); if (!sec) return;
+    var list = getVisited(); box.innerHTML = ""; sec.hidden = !list.length;
+    list.forEach(function (v) {
+      var b = document.createElement("button"); b.type = "button"; b.className = "ns-rec"; b.title = v.u;
+      var im = document.createElement("img"); im.alt = ""; im.width = 18; im.height = 18; im.src = "https://www.google.com/s2/favicons?domain=" + encodeURIComponent(v.h) + "&sz=64";
+      im.addEventListener("error", function () { im.style.visibility = "hidden"; });
+      var sp = document.createElement("span"); sp.textContent = v.h;
+      b.appendChild(im); b.appendChild(sp); b.addEventListener("click", function () { navigate(v.u, true); }); box.appendChild(b);
+    });
+  }
+  window.noteVisit = noteVisit;
+  (function initStart() {
+    var f = $("nsForm"); if (!f) return;
+    f.addEventListener("submit", function (e) { e.preventDefault(); var v = $("nsInput").value.trim(); if (v) { $("nsInput").value = ""; goText(v); } });
+    Array.prototype.forEach.call(document.querySelectorAll(".ns-grp button"), function (b) {
+      b.addEventListener("click", function () { goText(b.getAttribute("data-url")); });
+      var im = b.querySelector("img"); if (im) im.addEventListener("error", function () { im.style.visibility = "hidden"; });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll(".ns-idea"), function (b) {
+      b.addEventListener("click", function () {
+        input.value = b.getAttribute("data-prompt"); input.dispatchEvent(new Event("input")); focusInput();
+        try { input.setSelectionRange(input.value.length, input.value.length); } catch (e) {}
+        toast("Added to the message box. Finish it, then press Enter.");
+      });
+    });
+    $("nsClear").addEventListener("click", function () { try { localStorage.removeItem(VISITED_KEY); } catch (e) {} paintRecent(); });
+  })();
+
+  /* ---------- workspace tabs: Browser / Files / Terminal ---------- */
+  var pvTab = "browser", pfPath = "", pfParent = "", pterm = null, pfit = null, ptTimer = 0;
+  function fmtSize(n) { return n < 1024 ? n + " B" : n < 1048576 ? Math.round(n / 1024) + " KB" : n < 1073741824 ? (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + " MB" : (n / 1073741824).toFixed(1) + " GB"; }
+  var FILE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>';
+  var DIR_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+  function joinPath(dir, name) { return dir.replace(/[\\\/]+$/, "") + "\\" + name; }
+  function loadFiles(path) {
+    if (!api || !api.files_list) return;
+    var list = $("pfList");
+    api.files_list(path || "").then(function (r) {
+      if (!r) return;
+      pfPath = r.path || ""; pfParent = r.parent || "";
+      $("pfPath").textContent = r.name || r.path; $("pfPath").title = r.path;
+      $("pfUp").disabled = !pfParent;
+      list.innerHTML = "";
+      if (r.error) { var er = document.createElement("div"); er.className = "pf-empty is-error"; er.textContent = r.error; list.appendChild(er); return; }
+      if (!r.entries || !r.entries.length) { list.innerHTML = '<div class="pf-empty">This folder is empty.</div>'; return; }
+      r.entries.forEach(function (e) {
+        var row = document.createElement("button"); row.type = "button"; row.className = "pf-row" + (e.dir ? " dir" : ""); row.setAttribute("role", "listitem");
+        var nm = document.createElement("span"); nm.className = "pf-name"; nm.textContent = e.name;
+        var sz = document.createElement("span"); sz.className = "pf-size"; sz.textContent = e.dir ? "" : fmtSize(e.size);
+        row.innerHTML = e.dir ? DIR_ICON : FILE_ICON;
+        row.appendChild(nm); row.appendChild(sz);
+        row.title = e.dir ? "Open folder" : "Open file";
+        row.addEventListener("click", function () {
+          var full = joinPath(pfPath, e.name);
+          if (e.dir) { loadFiles(full); return; }
+          api.file_open(full).then(function (o) {
+            if (o && o.status === "show" && o.url) { pvSetTab("browser"); navigate(o.url, true); }
+            else if (o && o.status) toast(o.status);
+          }).catch(noop);
+        });
+        row.addEventListener("contextmenu", function (ev) { ev.preventDefault(); api.file_reveal(joinPath(pfPath, e.name)).catch(noop); });
+        list.appendChild(row);
+      });
+      list.scrollTop = 0;
+    }).catch(function () { list.innerHTML = '<div class="pf-empty is-error">Could not open this folder.</div>'; });
+  }
+  function startPaneTerm() {
+    loadTerminalLibs().then(function () {
+      if (!pterm) {
+        pterm = new window.Terminal({ fontSize: 13, lineHeight: 1.35, cursorBlink: true, cursorStyle: "bar", cursorWidth: 2, scrollback: 4000,
+          fontFamily: "'Cascadia Code','Cascadia Mono',Consolas,monospace",
+          theme: { background: "#0F1117", foreground: "#E6E8EE", cursor: "#4D5BFF", cursorAccent: "#0F1117", selectionBackground: "#2E3550",
+            black: "#1B1E27", red: "#F2706B", green: "#7FD18B", yellow: "#E8C46A", blue: "#7C84F8", magenta: "#C792EA", cyan: "#6FC7D6", white: "#B3B7C4" } });
+        pfit = new window.FitAddon.FitAddon(); pterm.loadAddon(pfit); pterm.open($("pvTermHost"));
+        pterm.onData(function (d) { api.shell_write(d).catch(noop); });
+        pterm.onResize(function (sz) { api.shell_resize(sz.cols, sz.rows).catch(noop); });
+        window.addEventListener("resize", function () { if (pfit && pvTab === "term") { try { pfit.fit(); } catch (e) {} } });
+        if (window.ResizeObserver) new ResizeObserver(function () { if (pfit && pvTab === "term") { try { pfit.fit(); } catch (e) {} } }).observe($("pvTermHost"));
+      }
+      pfit.fit();
+      return api.shell_start(pterm.cols, pterm.rows, pfPath || "");
+    }).then(function (r) {
+      if (!r) return;
+      if (r.status !== "running" && r.status !== "started") { toast(r.status || "Could not start the terminal."); return; }
+      if (!ptTimer) ptTimer = setInterval(function () { api.shell_read().then(function (d) { if (d && pterm) pterm.write(d); }).catch(noop); }, 40);
+      pterm.focus();
+    }).catch(function () { toast("Could not start the terminal."); });
+  }
+  function pvSetTab(t) {
+    if (t !== "files" && t !== "term" && t !== "choose") t = "browser";
+    pvTab = t; pane.dataset.tab = t;
+    if (t === "browser" && pendingUrl) { var pu = pendingUrl; pendingUrl = ""; setTimeout(function () { navigate(pu); }, 0); }
+    Array.prototype.forEach.call(pane.querySelectorAll(".pv-tabbtn"), function (b) {
+      var on = b.getAttribute("data-tab") === t; b.classList.toggle("on", on); b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    $("pvFiles").hidden = t !== "files"; $("pvTerm").hidden = t !== "term"; $("pvChoose").hidden = t !== "choose";
+    if (t === "browser") loadStartSites();
+    if (t === "files") loadFiles(pfPath || "");
+    if (t === "term") startPaneTerm();
+    if (t !== "term" && ptTimer) { clearInterval(ptTimer); ptTimer = 0; }
+  }
+  window.pvSetTab = pvSetTab;
+  window.loadStartSites = loadStartSites;
+  function openPaneTab(t) { setPaneOpen(true); pvSetTab(t); }
+  Array.prototype.forEach.call(pane.querySelectorAll(".pv-tabbtn"), function (b) {
+    b.addEventListener("click", function () { pvSetTab(b.getAttribute("data-tab")); });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll(".pc-opt"), function (b) {
+    b.addEventListener("click", function () { pvSetTab(b.getAttribute("data-tab")); if (b.getAttribute("data-tab") === "browser") setTimeout(function () { var i = $("nsInput"); if (i && !$("pvStart").hidden) i.focus(); }, 60); });
+  });
+  $("pfUp").addEventListener("click", function () { if (pfParent) loadFiles(pfParent); });
+  $("pfHome").addEventListener("click", function () { loadFiles(""); });
+  $("pfRefresh").addEventListener("click", function () { loadFiles(pfPath); });
+  $("pfReveal").addEventListener("click", function () { if (api && pfPath) api.file_reveal(pfPath).catch(noop); });
+  $("ptRestart").addEventListener("click", function () {
+    if (!api || !pterm) return;
+    api.shell_restart().then(function () { pterm.reset(); return api.shell_start(pterm.cols, pterm.rows, pfPath || ""); }).catch(noop);
+  });
   updNav();
   $("pvTab").hidden = paneOpen(); // visible from the start while the pane is closed
 
   /* The assistant can ask for a website to be opened (control door -> poll_open). */
+  var pendingUrl = "";
   function pollOpen() {
     api.poll_open().then(function (list) {
-      if (list && list.length) { uiLog("open request: " + list[list.length - 1]); navigate(list[list.length - 1]); }
+      if (list && list.length) {   // the assistant asked for a page: do NOT pop the browser open, keep it until the user opens it
+        pendingUrl = list[list.length - 1]; uiLog("open request (kept): " + pendingUrl);
+        var h = String(pendingUrl).replace(/^https?:\/\//i, "").split(/[\/?#]/)[0] || "a page";
+        toast("Atlas found " + h + ". Open the Browser panel to see it.");
+      }
     }).catch(noop).then(function () { setTimeout(pollOpen, 1500); });
   }
 
@@ -3646,13 +3963,31 @@
   }
   window.auraTerminal = showTerm; // hidden mode: auraTerminal(true) from the dev console
 
+  /* ---------- the model list: Claude (your account), this PC, OpenRouter ---------- */
+  function loadModels() {
+    if (!api || !api.model_catalog) return;
+    api.model_catalog(false).then(function (list) {
+      if (!list || !list.length) return;
+      var keep = mode;
+      MODES = list.map(function (m) {
+        var claude = String(m.group || "") === "Anthropic";
+        return { id: m.id, label: m.label, full: claude ? "Claude " + m.label : m.label, tip: m.desc || "", group: m.group || "",
+                 meta: m.meta || "", compact: !!m.compact, think: !!m.think, effort: !!m.effort,
+                 prov: m.provider || (m.group === "Anthropic" ? "Anthropic" : m.group === "Local" ? "Local" : m.group === "Atlas" ? "Atlas" : "") };
+      });
+      $("pills").innerHTML = ""; buildPills();
+      var cur = MODES.filter(function (m) { return m.id === keep; })[0] || MODES.filter(function (m) { return m.id === "atlas"; })[0] || MODES.filter(function (m) { return m.id === "claude"; })[0] || MODES[0];
+      setMode(cur);
+    }).catch(noop);
+  }
+
   /* ---------- start: called once the Python side is ready ---------- */
   function ready() {
     if (started || !window.pywebview || !window.pywebview.api) return;
     started = true;
     api = window.pywebview.api;
     if (api.cloud_only) api.cloud_only().then(function (c) { // this PC has no local helper: Atlas mode only
-      if (!c) return;
+      if (!c) { loadModels(); return; }
       window.atlasCloud = true;
       MODES = MODES.filter(function (m) { return m.id === "claude"; });
       $("pills").innerHTML = ""; mode = "claude"; buildPills(); setMode(MODES[0]);
@@ -3683,7 +4018,58 @@
     if (!api) { toast("One moment, still loading."); return; }
     newChat().then(freshStart); // the chat you leave keeps working in the background
   });
-  $("attachBtn").addEventListener("click", function () { var fi = $("fileIn"); fi.removeAttribute("accept"); fi.click(); }); // any file
+  /* Attach menu: Files, Photos, Folder, Link */
+  (function attachMenu() {
+    var btn = $("attachBtn"), m = $("attMenu"), fi = $("fileIn");
+    if (!btn || !m) { btn.addEventListener("click", function () { fi.removeAttribute("accept"); fi.click(); }); return; }
+    var ICON = {
+      file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
+      photo: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/>',
+      folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+      link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>'
+    };
+    function isOpen() { return !m.hidden && m.classList.contains("in"); }
+    function close() { if (m.hidden) return; m.classList.remove("in"); btn.setAttribute("aria-expanded", "false"); setTimeout(function () { if (!m.classList.contains("in")) m.hidden = true; }, 150); }
+    function row(kind, title, sub, fn) {
+      var it = document.createElement("button"); it.type = "button"; it.className = "mode-item att-item"; it.setAttribute("role", "menuitem");
+      it.innerHTML = '<span class="att-ic"><svg viewBox="0 0 24 24" aria-hidden="true">' + ICON[kind] + '</svg></span><span><b>' + title + '</b></span>';
+      it.addEventListener("click", fn); m.appendChild(it);
+    }
+    function build() {
+      m.innerHTML = "";
+      row("file", "Files", "Documents, code, zips, anything", function () { close(); fi.removeAttribute("accept"); fi.click(); });
+      row("photo", "Photos", "Pictures Atlas can look at", function () { close(); fi.setAttribute("accept", "image/*"); fi.click(); });
+      row("folder", "Folder", "Let Atlas read a whole folder", function () {
+        close();
+        if (!api || !api.pick_folder) { toast("One moment, still loading."); return; }
+        api.pick_folder().then(function (r) {
+          if (r && r.path) { docs.push({ name: r.name + "/", path: r.path, folder: true }); renderThumbs(); focusInput(); }
+        }).catch(function () { toast("Could not open the folder."); });
+      });
+      row("link", "Link", "A web page for Atlas to read", linkForm);
+    }
+    function linkForm() {
+      m.innerHTML = "";
+      var f = document.createElement("form"); f.className = "att-link";
+      f.innerHTML = '<div><input id="attUrl" type="text" inputmode="url" placeholder="https://example.com" autocomplete="off" spellcheck="false"><button type="submit">Add</button></div>';
+      f.addEventListener("submit", function (e) {
+        e.preventDefault();
+        var u = f.querySelector("input").value.trim();
+        if (!u) return;
+        if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(u)) u = "https://" + u;
+        var host = u.replace(/^[a-z]+:\/\//i, "").split(/[\/?#]/)[0] || u;
+        docs.push({ name: host, path: u, link: true }); renderThumbs(); close(); focusInput();
+      });
+      m.appendChild(f); f.querySelector("input").focus();
+    }
+    btn.addEventListener("click", function (e) {
+      e.stopPropagation();
+      if (isOpen()) { close(); return; }
+      build(); m.hidden = false; btn.setAttribute("aria-expanded", "true"); void m.offsetWidth; m.classList.add("in");
+    });
+    document.addEventListener("click", function (e) { if (!m.hidden && !m.contains(e.target)) close(); });
+    document.addEventListener("keydown", function (e) { if (e.key === "Escape" && isOpen()) { close(); btn.focus(); } });
+  })();
   $("fileIn").addEventListener("change", function () { addFiles($("fileIn").files); $("fileIn").value = ""; focusInputSoon(); });
   $("fileIn").addEventListener("cancel", focusInputSoon);
   document.addEventListener("paste", function (e) {
@@ -3707,7 +4093,7 @@
     api.term_restart().then(function () { term.reset(); return api.term_start(term.cols, term.rows); }).catch(noop);
   });
   /* ---------- settings ---------- */
-  var DEFAULTS = { size: "normal", calm: false, enterSends: true, startMode: "claude", speak: false, notify: true };
+  var DEFAULTS = { size: "normal", calm: false, enterSends: true, startMode: "atlas", speak: false, notify: true };
   var settings = (function () {
     var o = {}, k;
     try { o = JSON.parse(localStorage.getItem("auraSettings") || "{}") || {}; } catch (e) { o = {}; }
@@ -4313,7 +4699,6 @@
   // rail buttons forward to the real controls
   forward("railChat", "sbToggle");
   forward("railNew", "newChat");
-  forward("railBrowser", "paneToggle");
   forward("railSettings", "settingsBtn");
   $("railLogo").addEventListener("mousedown", function (e) {
     var b = document.querySelector("#sidebar .brand");
@@ -4383,35 +4768,113 @@
   down.addEventListener("click", function () { msgs.scrollTo({ top: msgs.scrollHeight, behavior: "smooth" }); input.focus(); });
 
   // mode picker (Hermes model-menu style): menu items .click() the hidden real pills, so the app logic is unchanged
-  var DESC = {
-    claude: "Smart and thorough, hands tasks to the builder",
-    auto: "Fast, no thinking, hands tasks to the builder",
-    qwen: "Runs only on this PC, free",
-    polish: "One careful design and quality pass"
-  };
+  var DESC = {}; // the one-line descriptions now come with each model (MODES tip / the catalog)
   var pills = $("pills"), modeBtn = $("modeBtn"), modeLabel = $("modeLabel"), menu = $("modeMenu"), kb = -1;
   var CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
-  function items() { return Array.prototype.slice.call(menu.children); }
+  var search = null;
+  function items() { return Array.prototype.slice.call(menu.querySelectorAll(".mode-item")).filter(function (it) { return !it.hidden; }); }
+  var FAV_KEY = "auraFavs", provFilter = "";
+  function getFavs() { try { return JSON.parse(localStorage.getItem(FAV_KEY) || "[]") || []; } catch (e) { return []; } }
+  function setFavs(list) { try { localStorage.setItem(FAV_KEY, JSON.stringify(list)); } catch (e) { /* ignore */ } }
+  function filterMenu() {
+    var q = search ? search.value.trim().toLowerCase() : "", shown = 0, groupShown = null;
+    Array.prototype.forEach.call(menu.children, function (el) {
+      if (el.classList.contains("mode-group")) { el.hidden = true; groupShown = el; return; }
+      if (!el.classList.contains("mode-item")) return;
+      var hit = (!q || el.dataset.search.indexOf(q) >= 0) &&
+        (!provFilter || (provFilter === "*fav" ? el.dataset.fav === "1" : el.dataset.prov === provFilter));
+      el.hidden = !hit;
+      if (hit) { shown++; if (groupShown) groupShown.hidden = false; }
+    });
+    var none = menu.querySelector(".mode-none"), firstSeen = false;
+    if (none) none.hidden = shown > 0;
+    Array.prototype.forEach.call(menu.querySelectorAll(".mode-group"), function (g) { g.classList.toggle("first", !g.hidden && !firstSeen); if (!g.hidden) firstSeen = true; });
+    Array.prototype.forEach.call(menu.querySelectorAll(".mode-chip"), function (c) { c.classList.toggle("on", c.dataset.f === provFilter); c.setAttribute("aria-pressed", c.dataset.f === provFilter ? "true" : "false"); });
+    kb = -1; items().forEach(function (it) { it.classList.remove("kb"); });
+  }
   function buildMenu() {
     menu.textContent = "";
-    Array.prototype.forEach.call(pills.children, function (p) {
-      p.tabIndex = -1;
+    search = null;
+    var all = Array.prototype.slice.call(pills.children), favs = getFavs(), lastGroup = null;
+    var head = document.createElement("div"); head.className = "mode-head"; head.setAttribute("role", "presentation"); // sticky: stays visible while the list scrolls
+    if (all.length > 8) {
+      search = document.createElement("input");
+      search.type = "search"; search.className = "mode-search"; search.placeholder = "Search models";
+      search.setAttribute("aria-label", "Search models"); search.autocomplete = "off"; search.spellcheck = false;
+      search.addEventListener("input", filterMenu);
+      head.appendChild(search);
+    }
+    var provs = [];   // filter chips: All, Favorites, then every provider that has models
+    all.forEach(function (p) { var v = p.dataset.prov; if (v && v !== "Atlas" && provs.indexOf(v) < 0) provs.push(v); });
+    if (all.length > 8) {
+      var chips = document.createElement("div"); chips.className = "mode-filters"; chips.setAttribute("role", "group"); chips.setAttribute("aria-label", "Filter models");
+      var chipList = [["", "All"]].concat(favs.length ? [["*fav", "★ Favorites"]] : []).concat(provs.map(function (v) { return [v, v]; }));
+      if (chipList.every(function (c) { return c[0] !== provFilter; })) provFilter = "";
+      chipList.forEach(function (c) {
+        var ch = document.createElement("button"); ch.type = "button"; ch.className = "mode-chip"; ch.dataset.f = c[0]; ch.textContent = c[1]; ch.tabIndex = -1;
+        ch.addEventListener("click", function () { provFilter = c[0]; filterMenu(); });
+        chips.appendChild(ch);
+      });
+      chips.addEventListener("wheel", function (e) { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { chips.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
+      head.appendChild(chips);
+    }
+    if (head.children.length) menu.appendChild(head);
+    function addRow(p, isFav) {
       var it = document.createElement("button");
       it.type = "button"; it.className = "mode-item"; it.setAttribute("role", "menuitemradio"); it.tabIndex = -1;
-      it.dataset.id = p.dataset.id;
+      it.dataset.id = p.dataset.id; it.dataset.prov = p.dataset.prov || ""; it.dataset.fav = isFav ? "1" : "";
       var b = document.createElement("b"); b.textContent = p.textContent;
       var s = document.createElement("small"); s.textContent = DESC[p.dataset.id] || p.title || "";
+      it.dataset.search = (p.textContent + " " + s.textContent + " " + (p.dataset.group || "") + " " + (p.dataset.prov || "") + " " + (p.dataset.meta || "")).toLowerCase();
+      if (p.dataset.compact) { it.classList.add("compact"); }
       var t = document.createElement("span"); t.append(b, s);
-      it.appendChild(t); it.insertAdjacentHTML("beforeend", CHECK);
+      if (p.dataset.compact) {   // one tidy line: name, provider, then the size/vision tags on the right
+        t.className = "mi-main";
+        var tags = document.createElement("span"); tags.className = "mode-meta";
+        (p.dataset.meta || "").split(" · ").forEach(function (tx) { // "262k · vision" -> two small pills
+          if (!tx) return;
+          var tg = document.createElement("i"); tg.className = "mode-tag" + (tx === "vision" ? " vision" : ""); tg.textContent = tx;
+          tags.appendChild(tg);
+        });
+        it.appendChild(t); it.appendChild(tags);
+      } else it.appendChild(t);
+      var star = document.createElement("span"); star.className = "mi-star" + (isFav ? " on" : ""); star.setAttribute("role", "button");
+      star.title = isFav ? "Remove from favorites" : "Add to favorites"; star.setAttribute("aria-label", star.title);
+      star.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9 6.8 19.7l1-5.9L3.5 9.7l5.9-.8z"/></svg>';
+      star.addEventListener("click", function (e) {
+        e.stopPropagation(); e.preventDefault();
+        var list = getFavs(), i = list.indexOf(p.dataset.id);
+        if (i >= 0) list.splice(i, 1); else list.push(p.dataset.id);
+        setFavs(list);
+        var qv = search ? search.value : ""; buildMenu(); if (search) search.value = qv; filterMenu();
+      });
+      it.appendChild(star);
+      it.insertAdjacentHTML("beforeend", CHECK);
       it.addEventListener("click", function () { p.click(); closeMenu(true); });
       it.addEventListener("mousemove", function () { setKb(items().indexOf(it), false); });
       menu.appendChild(it);
+    }
+    function groupHead(txt) { var gh = document.createElement("div"); gh.className = "mode-group"; gh.setAttribute("role", "presentation"); gh.textContent = txt; menu.appendChild(gh); }
+    var favPills = all.filter(function (p) { return favs.indexOf(p.dataset.id) >= 0; });
+    if (favPills.length) { groupHead("Favorites"); favPills.forEach(function (p) { addRow(p, true); }); }
+    all.forEach(function (p) {
+      p.tabIndex = -1;
+      if (favs.indexOf(p.dataset.id) >= 0) return;   // a favorite lives in the Favorites group only
+      var grp = p.dataset.group || "";
+      if (grp && grp !== lastGroup) { groupHead(grp); lastGroup = grp; }
+      addRow(p, false);
     });
+    var none = document.createElement("div"); none.className = "mode-none"; none.hidden = true;
+    none.innerHTML = '<span>No model matches.</span>';
+    var clr = document.createElement("button"); clr.type = "button"; clr.className = "mode-clear"; clr.textContent = "Clear search and filters"; clr.tabIndex = -1;
+    clr.addEventListener("click", function () { provFilter = ""; if (search) { search.value = ""; search.focus(); } filterMenu(); });
+    none.appendChild(clr); menu.appendChild(none);
     syncMode();
+    if (provFilter) filterMenu();
   }
   function syncMode() {
-    var act = pills.querySelector(".pill.active");
-    if (act && modeLabel.textContent !== act.textContent) modeLabel.textContent = act.textContent;
+    var act = pills.querySelector(".pill.active"), fullName = act ? (act.dataset.full || act.textContent) : "";
+    if (act && modeLabel.textContent !== fullName) { modeLabel.textContent = fullName; modeBtn.title = "Model: " + fullName; } // title = full name if the label is cut
     items().forEach(function (it) { it.setAttribute("aria-checked", act && it.dataset.id === act.dataset.id ? "true" : "false"); });
   }
   function setKb(i, focus) {
@@ -4425,8 +4888,17 @@
   function openMenu() {
     if (!menu.children.length) buildMenu();
     clearTimeout(hideTimer);
+    if (search && search.value) { search.value = ""; filterMenu(); }
+    menu.style.maxHeight = Math.max(180, Math.min(500, modeBtn.getBoundingClientRect().top - 24)) + "px"; // never taller than the room above the box
     menu.hidden = false; modeBtn.setAttribute("aria-expanded", "true");
     void menu.offsetWidth; menu.classList.add("in"); // fade/slide in
+    (function fitMenu() { // never let the list run above the top of the window: measure it as it will rest, shorten if needed
+      menu.style.transition = "none"; menu.style.transform = "none"; menu.style.left = "";
+      var r0 = menu.getBoundingClientRect(), over = 10 - r0.top, side = r0.right - (window.innerWidth - 10);
+      if (side > 0) menu.style.left = -Math.min(side, Math.max(0, r0.left - 10)) + "px"; // narrow window: slide left instead of running off the edge
+      menu.style.transform = ""; void menu.offsetWidth; menu.style.transition = "";
+      if (over > 0) menu.style.maxHeight = Math.max(160, menu.offsetHeight - over) + "px";
+    })();
     var list = items(), cur = list.findIndex(function (it) { return it.getAttribute("aria-checked") === "true"; });
     setKb(cur < 0 ? 0 : cur, true);
   }
@@ -4445,6 +4917,13 @@
   });
   menu.addEventListener("keydown", function (e) {
     var list = items();
+    if (search && e.target === search) {   // typing in the search box: only arrows, Enter and Esc act on the list
+      if (e.key === "ArrowDown") { e.preventDefault(); setKb(0, true); }
+      else if (e.key === "Enter") { e.preventDefault(); if (list[0]) list[0].click(); }
+      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); if (search.value) { search.value = ""; filterMenu(); } else closeMenu(true); }
+      return;
+    }
+    if (search && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && e.key !== " ") { search.focus(); return; } // start typing = search
     if (e.key === "ArrowDown") { e.preventDefault(); setKb(kb + 1, true); }
     else if (e.key === "ArrowUp") { e.preventDefault(); setKb(kb - 1, true); }
     else if (e.key === "Home") { e.preventDefault(); setKb(0, true); }
