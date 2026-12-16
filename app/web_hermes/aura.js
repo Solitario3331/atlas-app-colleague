@@ -3466,8 +3466,17 @@
     pane.dataset.tab = k === "new" ? "choose" : k;
     $("pvFiles").hidden = k !== "files"; $("pvTerm").hidden = k !== "term"; $("pvChoose").hidden = k !== "new"; $("pvPrevPage").hidden = k !== "preview";
   }
-  function openInPane(u) {   // show an address in its own Browser tab (a blank Preview page turns into it)
-    var ex = tabs.filter(function (t) { return t.kind === "browser" && (t === activeTab ? curUrl : t.url) === u; })[0];
+  function siteKey(u) {   // the same site, whatever the page, cache-buster or localhost/127.0.0.1 spelling
+    try {
+      var x = new URL(String(u));
+      if (/^(localhost|127\.0\.0\.1)$/i.test(x.hostname)) return "local:" + x.port;
+      return (x.origin + x.pathname).replace(/\/+$/, "").toLowerCase();
+    } catch (e) { return String(u || ""); }
+  }
+  function openInPane(u) {   // show an address in a Browser tab: the tab already showing that site is reused, else a new one
+    var key = siteKey(u);
+    var ex = (activeTab && activeTab.kind === "browser" && siteKey(curUrl) === key) ? activeTab
+      : tabs.filter(function (t) { return t.kind === "browser" && siteKey(t === activeTab ? curUrl : t.url) === key; })[0];
     setPaneOpen(true);
     if (ex) { if (ex !== activeTab) activate(ex); navigate(u, false); return; }
     if (activeTab && activeTab.kind === "preview") convertTab(activeTab, "browser"); else newTab("browser");

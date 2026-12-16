@@ -1411,11 +1411,12 @@ def _identity(mode) -> str:
            "run commands, search the web and handle multi-step tasks. Do not copy any example word for word.")
     if mode == "atlas":
         return (" IDENTITY: you are Atlas, the all-round mode of the Atlas desktop app, running on Claude Sonnet 5.5 by Anthropic. "
-                "If asked who you are, say you are Atlas, powered by Claude from Anthropic, and that you are running inside the "
+                "If asked who you are, say you are Atlas, powered by Claude Sonnet 5.5 from Anthropic (say it exactly like that, not 'Atlas Sonnet'), and that you are running inside the "
                 "Atlas desktop app. " + can)
     label = names.get(mode, "Sonnet 5.5")
     return (" IDENTITY: you are Claude %s, an AI model made by Anthropic, being used inside the Atlas desktop app. "
-            "If asked who you are, say which model you are, who made it, and that you are running inside the Atlas desktop app. " % label
+            "Atlas is only the name of the app, not your name: never call yourself Atlas or 'Atlas %s'. "
+            "If asked who you are, say which model you are (Claude %s), who made it, and that you are running inside the Atlas desktop app. " % (label, label, label)
             + can)
 
 
@@ -3869,12 +3870,15 @@ class Api:
             _log("side_ask failed: " + repr(exc))
             return {"ok": False, "error": TRY_AGAIN}
 
-    def set_think(self, level, on=True) -> dict:
-        """The page's Effort level plus the Thinking on/off switch (applies from the next message)."""
+    def set_think(self, level, on=None) -> dict:
+        """The page's Effort level plus the Thinking on/off switch (applies from the next message).
+        The older look still sends "off" as a level: that means Thinking off."""
         level = str(level or "").lower()
-        if level in THINK_LEVELS:
+        if level == "off":
+            on = False
+        elif level in THINK_LEVELS:
             _THINK["level"] = level
-        _THINK["on"] = bool(on)
+        _THINK["on"] = True if on is None else bool(on)
         return {"ok": True, "level": _THINK["level"], "on": _THINK["on"]}
 
     def update_notice(self) -> str:
@@ -3889,10 +3893,11 @@ class Api:
         Switching between them restarts the process; the same conversation is resumed."""
         model = CLAUDE_MODE_MODELS.get(mode, AURA_MODEL)
         level = "off" if mode == "auto" else _think_level()
+        plain = (mode in PLAIN_MODES) and not CLOUD_ONLY   # Atlas mode and the plain models get different instructions: switching restarts
         with self._chats_lock:
             st = self._chats.get(sid)
             if st and st["proc"].poll() is None:
-                if (st.get("model") == model and st.get("think") == level) or st.get("busy") or st.get("bg"):
+                if (st.get("model") == model and st.get("think") == level and st.get("plain") == plain) or st.get("busy") or st.get("bg"):
                     # (a background job still runs in it: never restart, that would kill the job)
                     return st
                 _kill_tree(st["proc"])  # the mode or Thinking level changed: restart it (the same conversation is resumed)
@@ -3918,7 +3923,7 @@ class Api:
                 return None
             st = {"proc": proc, "events": [], "live": [], "lock": threading.Lock(), "stopped": False,
                   "busy": False, "last": time.time(), "started": time.time(), "phase": "think", "mode": mode,
-                  "tr": Translator(), "noise": [], "think": level, "model": model}
+                  "tr": Translator(), "noise": [], "think": level, "model": model, "plain": plain}
             self._chats[sid] = st
             if not self._reaper_on:
                 self._reaper_on = True
