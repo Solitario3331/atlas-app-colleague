@@ -43,6 +43,8 @@ from aura_mask import mask_names, mask_self
 import or_gateway
 import or_http
 import or_models
+import agents_cat
+import agents_user
 from chat_context import build_context, strip_tag
 from frame_policy import can_embed
 from site_finder import newest_html
@@ -370,6 +372,8 @@ _STORE = threading.RLock()
 
 def _store_add(sid, role, text) -> None:
     with _STORE:
+        if role == "user" and chat_store.ensure_session(CHATS_DIR, sid):   # you write in a chat = it must exist
+            _log("chat %s was gone (cleaned up while empty): made again" % sid)
         chat_store.add_message(CHATS_DIR, sid, role, text)
 
 
@@ -397,13 +401,91 @@ def _side_file(sid, ext: str) -> Path:
     return CHATS_DIR / (str(sid) + ext)
 
 
+def _agents_file() -> Path:
+    return CHATS_DIR / "_agents.json"   # the user's own agents (built-in ones live in src/agents_cat.py)
+
+
+def _user_agents() -> list:
+    out = []
+    for a in agents_user.load(_agents_file()):
+        a = dict(a, builtin=False, category="mine")
+        a.setdefault("starters", [])
+        out.append(a)
+    return out
+
+
+def _agent_prefs() -> dict:
+    """Your changes to built-in agents (for now: the model), kept in chats/_agent_prefs.json."""
+    try:
+        d = json.loads(_read_text(CHATS_DIR / "_agent_prefs.json") or "{}")
+        return d if isinstance(d, dict) else {}
+    except ValueError:
+        return {}
+
+
+def _builtin_agents() -> list:
+    prefs = _agent_prefs()
+    out = []
+    for a in agents_cat.all_agents():
+        p = prefs.get(a["id"])
+        if isinstance(p, dict) and isinstance(p.get("model"), str) and p["model"]:
+            a["model"] = p["model"][:80]
+        out.append(a)
+    return out
+
+
+def _agent_get(agent_id):
+    """A built-in or a user-made agent by id, or None."""
+    a = agents_cat.get(agent_id)
+    if a:
+        return next((x for x in _builtin_agents() if x["id"] == a["id"]), a)
+    aid = str(agent_id or "").strip().lower()
+    return next((x for x in _user_agents() if x.get("id") == aid), None) if aid else None
+
+
+def _chat_agent(sid):
+    """The agent this chat belongs to (dict), or None."""
+    try:
+        return _agent_get(_read_text(_side_file(sid, ".agent"))) if str(sid).isalnum() else None
+    except Exception:
+        return None
+
+
+def _fresh_agent_chat(sid) -> bool:
+    """A new chat with an agent that may still be open on screen (nothing typed yet): kept for 12 hours."""
+    try:
+        f = _side_file(sid, ".agent")
+        return f.exists() and time.time() - f.stat().st_mtime < 12 * 3600
+    except OSError:
+        return False
+
+
+def _agent_note(sid) -> str:
+    return agents_cat.prompt_block(_chat_agent(sid))
+
+
 def _valid_pictures(images) -> list:
     return [im for im in (images or []) if isinstance(im, dict) and im.get("data")]
 
 
 def _user_line(text: str, images: list) -> str:
-    """How a user message is stored in the chat history."""
-    return (text or "") + (" [" + str(len(images)) + " picture(s)]" if images else "")
+    """How a user message is stored in the chat history. Pictures keep a small copy (chats/_thumbs) so a reopened chat shows them."""
+    if not images:
+        return text or ""
+    names = []
+    try:
+        from PIL import Image
+        folder = CHATS_DIR / "_thumbs"
+        folder.mkdir(parents=True, exist_ok=True)
+        for im in images[:8]:
+            img = Image.open(io.BytesIO(base64.b64decode(im["data"])))
+            img.thumbnail((720, 720))
+            name = uuid.uuid4().hex[:12] + ".jpg"
+            img.convert("RGB").save(folder / name, "JPEG", quality=82)
+            names.append(name)
+    except Exception as exc:
+        _log("could not keep a picture copy: " + repr(exc))
+    return (text or "") + " [" + str(len(images)) + " picture(s)" + (": " + "|".join(names) if names else "") + "]"
 
 
 def _save_pictures(images: list, folder: Path) -> list:
@@ -826,10 +908,19 @@ _ANNOT_JS = r'''
     i.pin.style.display = "grid"; i.pin.style.transform = "scale(" + inv + ")"; i.pin.style.transformOrigin = "0 0";
     i.pin.style.left = (x - 11 * inv) + "px"; i.pin.style.top = (y - 11 * inv) + "px";
   }
-  function placeAll() { items.forEach(place); }
+  function placeAll() { items.forEach(place); followSel(); }
   function renumber() { items.forEach(function (i, k) { i.n = k + 1; i.pin.textContent = String(i.n); }); }
   function dropItem(i) { i.pin.remove(); if (i.rb) i.rb.remove(); }
-  function closePop() { if (pop) { pop.remove(); pop = null; parent.postMessage({ aura: "annot-pop", open: false }, "*"); } if (selBox) selBox.style.display = "none"; }
+  var pendSel = null;   // a selection whose note is being written: it follows the page when you scroll
+  function closePop() { pendSel = null; if (pop) { pop.remove(); pop = null; parent.postMessage({ aura: "annot-pop", open: false }, "*"); } if (selBox) selBox.style.display = "none"; }
+  function followSel() {
+    if (!pop || !pendSel || !selBox || selBox.style.display === "none" || !pendSel.el.isConnected) return;
+    var er = pendSel.el.getBoundingClientRect(), nl = er.left + pendSel.dx, nt = er.top + pendSel.dy;
+    var shift = nt - parseFloat(selBox.style.top || "0");
+    if (!shift && nl === parseFloat(selBox.style.left || "0")) return;
+    drawSel(nl, nt, nl + pendSel.w, nt + pendSel.h);
+    pop.style.top = (parseFloat(pop.style.top || "0") + shift) + "px";
+  }
   function openPop(el, existing, x, y, region) {
     if (pop) { pop.remove(); pop = null; }
     parent.postMessage({ aura: "annot-pop", open: true }, "*");   // the bar at the bottom of the preview hides while a note box is open
@@ -904,6 +995,7 @@ _ANNOT_JS = r'''
     var el = pick(document.elementFromPoint(r.l + r.w / 2, r.t + r.h / 2));
     drawSel(r.l, r.t, r.l + r.w, r.t + r.h);
     openPop(el, null, e.clientX, e.clientY, r);
+    var er0 = el.getBoundingClientRect(); pendSel = { el: el, dx: r.l - er0.left, dy: r.t - er0.top, w: r.w, h: r.h };
   }, true);
   document.addEventListener("click", function (e) {
     if (!on || isOurs(e.target)) return;
@@ -919,6 +1011,21 @@ _ANNOT_JS = r'''
   setInterval(function () { if (items.length) placeAll(); }, 300);
   window.addEventListener("message", function (e) {
     var d = e.data || {};
+    if (d.aura === "annot-show") {   // bring note k into view (for its own picture), then say where it is
+      var it = items[d.k];
+      if (!it || !it.el.isConnected) { parent.postMessage({ aura: "annot-rect", k: d.k, rect: null }, "*"); return; }
+      if (window.__annotY == null) window.__annotY = [window.scrollX, window.scrollY];
+      var r0 = it.el.getBoundingClientRect(), top0 = it.region ? r0.top + it.dy : r0.top, h0 = it.region ? it.region.h : r0.height;
+      if (top0 < 0 || top0 + Math.min(h0, window.innerHeight) > window.innerHeight) window.scrollBy(0, top0 + h0 / 2 - window.innerHeight / 2);
+      setTimeout(function () {
+        placeAll();
+        var r = it.el.getBoundingClientRect();
+        parent.postMessage({ aura: "annot-rect", k: d.k, vw: window.innerWidth, vh: window.innerHeight,
+          rect: it.region ? { x: r.left + it.dx, y: r.top + it.dy, w: it.region.w, h: it.region.h } : { x: r.left, y: r.top, w: r.width, h: r.height } }, "*");
+      }, 260);
+      return;
+    }
+    if (d.aura === "annot-restore") { if (window.__annotY) { window.scrollTo(window.__annotY[0], window.__annotY[1]); window.__annotY = null; } return; }
     if (d.aura === "annot-rects") {   // where each note is on screen right now (for its own cropped screenshot)
       parent.postMessage({ aura: "annot-rects", rects: items.map(function (i) {
         if (!i.el.isConnected) return null;
@@ -1420,6 +1527,7 @@ def _start_control(api_obj):
                 q = urllib.parse.parse_qs(u.query)
                 url = q.get("url", [""])[0].strip()
                 local = q.get("path", [""])[0].strip()
+                who = q.get("chat", [""])[0].strip()   # the chat that asked ("-" = no chat): only that chat remembers the page
                 if u.path == "/media" and secrets.compare_digest(q.get("token", [""])[0], token):
                     act = q.get("action", ["status"])[0]
                     if act in ("status", "play", "pause", "toggle", "mute", "unmute"):
@@ -1436,13 +1544,13 @@ def _start_control(api_obj):
                     code = 200 if _capture_aura_window(shot) else 404
                 elif u.path == "/open" and secrets.compare_digest(q.get("token", [""])[0], token):
                     if url.lower().startswith(("http://", "https://")):
-                        api_obj._queue_open(url)
+                        api_obj._queue_open(url, who)
                         code = 200
                     elif local:
                         code = 404
                         lp = Path(local).resolve()
                         if lp.is_file() and lp.suffix.lower() in (".html", ".htm") and home in lp.parents:
-                            api_obj._queue_open(api_obj._serve_site(str(lp))["url"])
+                            api_obj._queue_open(api_obj._serve_site(str(lp))["url"], who)
                             code = 200
             except Exception as exc:
                 _log("control door: " + repr(exc))
@@ -1594,6 +1702,7 @@ def _undo_info(sid):
 
 
 _OL_THINK = {}   # installed model (digest) -> can it think
+_TASK_NO_RE = re.compile(r"Task #(\d+) created")
 
 
 def _ollama_models() -> list:
@@ -1747,10 +1856,90 @@ class Api:
     def list_sessions(self) -> list:
         try:
             with _STORE:
-                return chat_store.list_sessions(CHATS_DIR, include_empty=False, with_time=True)
+                rows = chat_store.list_sessions(CHATS_DIR, include_empty=False, with_time=True)
+            for r in rows:   # chats that belong to an agent show its picture in the list
+                if isinstance(r, dict) and r.get("id") and _side_file(r["id"], ".agent").exists():
+                    r["agent"] = _read_text(_side_file(r["id"], ".agent"))
+            return rows
         except Exception as exc:
             _log("list_sessions failed: " + repr(exc))
             return []
+
+    # ---- agents: named helpers with their own job and instructions ----
+    def agents_list(self) -> list:
+        """The user's own agents first, then the built-in ones."""
+        try:
+            return _user_agents() + _builtin_agents()
+        except Exception as exc:
+            _log("agents_list failed: " + repr(exc))
+            return []
+
+    def agent_set_model(self, agent_id, model) -> dict:
+        """The model an agent starts its chats with (built-in or your own)."""
+        try:
+            model = str(model or "").strip()[:80]
+            aid = str(agent_id or "").strip().lower()
+            if not model:
+                return {"ok": False}
+            if agents_cat.get(aid):
+                prefs = _agent_prefs()
+                prefs[aid] = dict(prefs.get(aid) or {}, model=model)
+                f = CHATS_DIR / "_agent_prefs.json"
+                tmp = f.with_name(f.name + ".tmp")
+                tmp.write_text(json.dumps(prefs), encoding="utf-8")
+                os.replace(tmp, f)
+                return {"ok": True, "agent": _agent_get(aid)}
+            a = agents_user.update(_agents_file(), aid, {"model": model})
+            return {"ok": True, "agent": _agent_get(aid)} if a else {"ok": False}
+        except Exception as exc:
+            _log("agent_set_model failed: " + repr(exc))
+            return {"ok": False}
+
+    def agent_create(self, data) -> dict:
+        try:
+            a = agents_user.create(_agents_file(), data if isinstance(data, dict) else {},
+                                   taken=[x["id"] for x in agents_cat.all_agents()])
+            return {"ok": True, "agent": _agent_get(a["id"])}
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        except Exception as exc:
+            _log("agent_create failed: " + repr(exc))
+            return {"ok": False, "error": "Could not save the agent."}
+
+    def agent_update(self, agent_id, data) -> dict:
+        try:
+            a = agents_user.update(_agents_file(), str(agent_id or ""), data if isinstance(data, dict) else {})
+            return {"ok": True, "agent": _agent_get(a["id"])} if a else {"ok": False, "error": "Built-in agents cannot be changed."}
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        except Exception as exc:
+            _log("agent_update failed: " + repr(exc))
+            return {"ok": False, "error": "Could not save the agent."}
+
+    def agent_delete(self, agent_id) -> dict:
+        """Remove a user-made agent. Its old chats stay (as normal chats)."""
+        try:
+            return {"ok": bool(agents_user.delete(_agents_file(), str(agent_id or "")))}
+        except Exception as exc:
+            _log("agent_delete failed: " + repr(exc))
+            return {"ok": False}
+
+    def agent_bind(self, sid, agent_id) -> dict:
+        """Tie a chat to an agent (a new chat with that agent). The chat's next answer uses the agent's instructions."""
+        try:
+            sid = str(sid)
+            a = _agent_get(agent_id)
+            if not sid.isalnum() or not a:
+                return {"ok": False}
+            _side_file(sid, ".agent").write_text(a["id"], encoding="utf-8")
+            return {"ok": True, "agent": a}
+        except Exception as exc:
+            _log("agent_bind failed: " + repr(exc))
+            return {"ok": False}
+
+    def chat_agent(self, sid):
+        """The agent a chat belongs to, or None."""
+        return _chat_agent(sid)
 
     # ---- voice ----
     def voice_start(self) -> dict:
@@ -2094,7 +2283,7 @@ class Api:
                 return
             busy = set(self.busy_chats())
             for sid in empties:
-                if sid != keep and sid not in busy:
+                if sid != keep and sid not in busy and not _fresh_agent_chat(sid):
                     self.delete_session(sid)
         except Exception as exc:
             _log("purge_empty failed: " + repr(exc))
@@ -2145,6 +2334,82 @@ class Api:
         except Exception as exc:
             _log("open_chat failed: " + repr(exc))
             return {"messages": [], "error": True, "run": None}
+
+    _SHELLS = ("bash.exe", "sh.exe", "powershell.exe", "pwsh.exe", "cmd.exe", "zsh.exe")
+
+    def chat_status(self, sid) -> dict:
+        """What the status tray above the message box shows for this chat: running background jobs, helper agents,
+        the model's to-do list, and the page this chat made."""
+        out = {"bg": [], "agents": [], "todos": [], "site": None, "busy": False}
+        try:
+            sid = str(sid)
+            with self._chats_lock:
+                st = self._chats.get(sid)
+            if st:
+                alive = st["proc"].poll() is None
+                with st["lock"]:
+                    now = time.time()
+                    out["busy"] = bool(st.get("busy"))
+                    agents = st.get("agents") or {}
+                    for tid, t0 in sorted((st.get("bg") or {}).items(), key=lambda kv: kv[1]):
+                        if not alive or tid in agents or now - t0 > BG_MAX_SECONDS:
+                            continue
+                        info = (st.get("bg_info") or {}).get(tid) or {}
+                        out["bg"].append({"id": tid, "label": info.get("label") or "Background job", "cmd": info.get("cmd", "")[:300], "secs": int(now - t0)})
+                    turn = st.get("started", 0)
+                    for tid, ag in sorted(agents.items(), key=lambda kv: kv[1]["t"]):
+                        if (not ag["done"] and alive) or ag["t"] >= turn - 1:
+                            out["agents"].append({"id": tid, "label": ag["label"], "done": bool(ag["done"] or not alive), "secs": int(now - ag["t"])})
+                    out["todos"] = list(st.get("todos") or [])
+            site = self._chat_site(sid)
+            if site:
+                p = Path(site)
+                title = ""
+                try:   # the page's own title reads better than "chat-site-20261216-162246"
+                    with open(p, "r", encoding="utf-8", errors="ignore") as fh:
+                        m = re.search(r"<title[^>]*>([^<]{1,80})</title>", fh.read(8000), re.I)
+                    title = " ".join(m.group(1).split()) if m else ""
+                except OSError:
+                    pass
+                out["site"] = {"path": str(p), "name": p.name, "folder": p.parent.name, "title": title}
+        except Exception as exc:
+            _log("chat_status failed: " + repr(exc))
+        return out
+
+    def bg_stop(self, sid, tid) -> dict:
+        """Stop ONE background job of a chat (the rest of the chat keeps going)."""
+        try:
+            import proc_tree
+            sid, tid = str(sid), str(tid)
+            with self._chats_lock:
+                st = self._chats.get(sid)
+            if not st or tid not in (st.get("bg") or {}):
+                return {"ok": False, "status": "That job is not running any more."}
+            with st["lock"]:
+                jobs = sorted((st.get("bg") or {}).items(), key=lambda kv: kv[1])
+            root = st["proc"].pid
+            tree = proc_tree.descendants(root)
+            shell_pids = {d["pid"] for d in tree if d["name"].lower() in self._SHELLS}
+            # the topmost shell of each job (a shell started by another shell belongs to that job)
+            shells = sorted([d for d in tree if d["pid"] in shell_pids and d["ppid"] not in shell_pids], key=lambda d: d["start"])
+            target, free = None, list(shells)
+            for jid, jt in jobs:   # pair jobs and shells in the order they started: each job takes the first free shell started with or after it
+                pick = next((d for d in free if d["start"] >= jt - 3), None)
+                if pick:
+                    free.remove(pick)
+                if jid == tid:
+                    target = pick
+                    break
+            if not target or not proc_tree.kill_tree(target["pid"]):
+                return {"ok": False, "status": "Could not stop that job."}
+            with st["lock"]:
+                (st.get("bg") or {}).pop(tid, None)
+                st.setdefault("bg_done", set()).add(tid)
+            _log("chat {}: background job stopped by the user ({})".format(sid, ((st.get("bg_info") or {}).get(tid) or {}).get("label", "")))
+            return {"ok": True, "status": "Stopped."}
+        except Exception as exc:
+            _log("bg_stop failed: " + repr(exc))
+            return {"ok": False, "status": "Could not stop that job."}
 
     def busy_chats(self) -> list:
         """Ids of chats that are working right now (the chat list shows a small indicator on them)."""
@@ -2197,7 +2462,7 @@ class Api:
             with _STORE:
                 ok = chat_store.delete_session(CHATS_DIR, sid)
             if ok:
-                for ext in (".claude", ".summary", ".site"):
+                for ext in (".claude", ".summary", ".site", ".agent"):
                     _unlink(_side_file(sid, ext))
             return ok
         except Exception as exc:
@@ -2276,6 +2541,12 @@ class Api:
         except Exception as exc:
             _log("media_info failed: " + repr(exc))
             return {"url": ""}
+
+    def chat_picture(self, name) -> dict:
+        """A picture you sent earlier in a chat (its small saved copy)."""
+        safe = re.sub(r"[^0-9a-z.]", "", str(name or "").lower())
+        p = CHATS_DIR / "_thumbs" / safe
+        return self.read_image(str(p)) if safe.endswith(".jpg") and p.is_file() else {"url": ""}
 
     def read_image(self, path) -> dict:
         r = self.media_info(path)
@@ -3150,14 +3421,15 @@ class Api:
         _log("ui: " + str(msg)[:600])
 
     def poll_open(self) -> list:
-        """Web addresses the assistant wants shown in the Atlas browser (the page asks regularly)."""
+        """Web addresses the assistant wants shown in the Atlas browser (the page asks regularly).
+        Each is {"url", "chat"}: chat = the chat that asked ("" = not known, "-" = no chat at all)."""
         with self._open_lock:
             out, self._open_q = self._open_q, []
         return out
 
-    def _queue_open(self, url) -> None:
+    def _queue_open(self, url, chat="") -> None:
         with self._open_lock:
-            self._open_q.append(str(url))
+            self._open_q.append({"url": str(url), "chat": str(chat or "")})
             del self._open_q[:-10]
 
     # ---- real browser view fastened over the pane (for sites that refuse a normal frame) ----
@@ -3308,7 +3580,7 @@ class Api:
                 page = str(made[-1]) if made else None
             if not page:
                 return "There is no page from this chat yet. Write the page first (one complete html block)."
-            self._queue_open(self._serve_site(page)["url"])
+            self._queue_open(self._serve_site(page)["url"], sid)
             return ("Opened " + Path(page).parent.name + " in the Atlas preview panel; the user can see it now. "
                     "Now tell the user it is open, briefly. Do not write or repeat the page.")
         except Exception as exc:
@@ -3325,7 +3597,7 @@ class Api:
         try:
             msgs = [{"role": "system", "content": "You are %s, an AI model running on the user's own PC and being used inside the Atlas desktop app. If asked who you are, say so. " % model.split("/")[-1] + OL_SYSTEM},
                     {"role": "user", "content": text}]
-            msgs[0]["content"] += _memory_note()
+            msgs[0]["content"] += _memory_note() + _agent_note(sid)
             if images:   # pictures go to models that can see; the others are told they were sent
                 try:
                     eyes = "vision" in (requests.post(url + "/api/show", json={"model": model}, timeout=3).json().get("capabilities") or [])
@@ -3392,7 +3664,7 @@ class Api:
                     acc.append("\n\n")
                 thought[0] = ""
             reply = "".join(acc).strip() or "No answer."
-            return (reply if opened else self._or_reply(reply)), "Local"   # it opened the page itself: no second copy
+            return (reply if opened else self._or_reply(reply, (job or {}).get("sid", ""))), "Local"   # it opened the page itself: no second copy
         except Exception as exc:
             _log("ollama chat failed: " + repr(exc))
             return "Atlas's local helper (Ollama) is not running on this PC. Start Ollama (or restart the PC), then try again.", "App"
@@ -3424,7 +3696,7 @@ class Api:
                     user = [{"type": "text", "text": user}] + [{"type": "image_url", "image_url": {"url": "data:%s;base64,%s" % (im.get("media_type", "image/png"), im["data"])}} for im in images]
                 elif images:
                     user = "[The user attached {n} picture(s), but you cannot see pictures. Say so briefly, then help with the text if there is any.]\n\n".format(n=len(images)) + user
-                for piece in gw.chat(mid, [{"role": "system", "content": OR_SYSTEM + _who_line(caps.get(mid)) + _memory_note()}, {"role": "user", "content": user}],
+                for piece in gw.chat(mid, [{"role": "system", "content": OR_SYSTEM + _who_line(caps.get(mid)) + _memory_note() + _agent_note((job or {}).get("sid"))}, {"role": "user", "content": user}],
                                      max_tokens=6000, reasoning=_or_reasoning(caps.get(mid)),
                                      on_think=lambda p, t=thought: self._job_think(job, t, p)):
                     if job and job["stopped"]:
@@ -3436,7 +3708,7 @@ class Api:
                         with job["lock"]:
                             live_state.apply(job["live"], ev)
                             live_state.push(job["events"], ev)
-                return self._or_reply("".join(acc).strip() or "No answer."), "OpenRouter"
+                return self._or_reply("".join(acc).strip() or "No answer.", (job or {}).get("sid", "")), "OpenRouter"
             except or_gateway.ModelNotAllowed:
                 return "That model is not available while Atlas is in build mode (only free models run).", "App"
             except or_gateway.GatewayError as exc:
@@ -3453,7 +3725,7 @@ class Api:
                 return "Could not reach the model. Please try again.", "App"
         return "All the free models are busy right now. Please try again in a minute. " + last_err, "App"
 
-    def _or_reply(self, reply):
+    def _or_reply(self, reply, sid=""):
         """A complete web page in the answer is saved as a site (ROOT/sites/<time>/index.html): the preview picks the newest site up by itself."""
         try:
             blocks = [b for b in _HTML_BLOCK.findall(reply or "") if re.search(r"<html|<!doctype", b, re.I)]
@@ -3463,7 +3735,7 @@ class Api:
             folder.mkdir(parents=True, exist_ok=True)
             (folder / "index.html").write_text(blocks[-1].strip() + "\n", encoding="utf-8")
             try:
-                self._queue_open(self._serve_site(str(folder / "index.html"))["url"])
+                self._queue_open(self._serve_site(str(folder / "index.html"))["url"], sid)
             except Exception as exc:
                 _log("could not open the page from the answer: " + repr(exc))
             return reply
@@ -3690,6 +3962,7 @@ class Api:
                 env["AURA_OWN"] = "1"
             if job and job.get("sid"):
                 env["AURA_UNDO_PTR"] = str(_undo_ptr(job["sid"]))
+                env["ATLAS_CHAT"] = str(job["sid"])   # open_preview.py tells the window which chat asked
 
             def on_line(line):
                 if line.startswith(PROGRESS_PREFIX):
@@ -4135,7 +4408,7 @@ class Api:
         with self._chats_lock:
             st = self._chats.get(sid)
             if st and st["proc"].poll() is None:
-                if (st.get("model") == model and st.get("think") == level and st.get("plain") == plain) or st.get("busy") or st.get("bg"):
+                if (st.get("model") == model and st.get("think") == level and st.get("plain") == plain and st.get("agent") == _read_text(_side_file(sid, ".agent"))) or st.get("busy") or st.get("bg"):
                     # (a background job still runs in it: never restart, that would kill the job)
                     return st
                 _kill_tree(st["proc"])  # the mode or Thinking level changed: restart it (the same conversation is resumed)
@@ -4146,15 +4419,17 @@ class Api:
                 return None
             cmd = ([exe, "-p", "--input-format", "stream-json", "--output-format", "stream-json",
                     "--verbose", "--include-partial-messages", "--permission-mode", "bypassPermissions",
-                    "--model", model, "--append-system-prompt", _persona(mode),
+                    "--model", model, "--append-system-prompt", _persona(mode) + _agent_note(sid),
                     "--disallowedTools", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode",
                     "--settings", UNDO_SETTINGS]
                    + _effort_args(level) + _claude_session(sid))
             penv = _clean_env(level)
+            penv["CLAUDE_CODE_ENABLE_TODO_TOOLS"] = "1"   # its own to-do tools (off by default in this mode); the status tray shows the plan
             if plain and not self._plain_basic:   # the model as itself: no project notes, no project hooks, real thinking
                 cmd += ["--setting-sources", "user", "--thinking-display", "summarized"]
                 penv.update(CLAUDE_CODE_DISABLE_CLAUDE_MDS="1", CLAUDE_CODE_DISABLE_AUTO_MEMORY="1")
             penv["AURA_UNDO_PTR"] = str(_undo_ptr(sid))
+            penv["ATLAS_CHAT"] = str(sid)   # open_preview.py tells the window which chat asked
             try:
                 proc = subprocess.Popen(
                     cmd, cwd=str(ROOT), env=penv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -4164,7 +4439,8 @@ class Api:
                 return None
             st = {"proc": proc, "events": [], "live": [], "lock": threading.Lock(), "stopped": False,
                   "busy": False, "last": time.time(), "started": time.time(), "phase": "think", "mode": mode,
-                  "tr": Translator(own=plain), "noise": [], "think": level, "model": model, "plain": plain}
+                  "tr": Translator(own=plain), "noise": [], "think": level, "model": model, "plain": plain,
+                  "agent": _read_text(_side_file(sid, ".agent"))}
             self._chats[sid] = st
             if not self._reaper_on:
                 self._reaper_on = True
@@ -4199,8 +4475,45 @@ class Api:
             for b in (obj.get("message") or {}).get("content") or []:
                 if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("id"):
                     inp = b.get("input")
-                    if isinstance(inp, dict) and inp.get("run_in_background") is True:
+                    inp = inp if isinstance(inp, dict) else {}
+                    name = str(b.get("name") or "")
+                    if inp.get("run_in_background") is True:
                         bg[b["id"]] = time.time()
+                        st.setdefault("bg_info", {})[b["id"]] = {"t": time.time(), "cmd": str(inp.get("command") or ""),
+                                                                 "label": str(inp.get("description") or inp.get("command") or "")[:120]}
+                    if name in ("Task", "Agent"):   # a helper agent (the status tray shows it)
+                        st.setdefault("agents", {})[b["id"]] = {"t": time.time(), "done": False, "bg": inp.get("run_in_background") is True,
+                                                                "label": str(inp.get("description") or inp.get("subagent_type") or "Helper")[:120]}
+                    if name == "TaskCreate":   # newer to-do tools: one item per call, numbered by Claude
+                        st.setdefault("task_new", {})[b["id"]] = {"text": str(inp.get("subject") or "")[:160],
+                                                                 "doing": str(inp.get("activeForm") or "")[:160], "status": "pending"}
+                    if name == "TaskUpdate" and str(inp.get("taskId") or "") in (st.get("tasks") or {}):
+                        tk = st["tasks"][str(inp["taskId"])]
+                        if inp.get("status") == "deleted":
+                            st["tasks"].pop(str(inp["taskId"]))
+                        elif inp.get("status"):
+                            tk["status"] = str(inp["status"])
+                        if inp.get("subject"):
+                            tk["text"] = str(inp["subject"])[:160]
+                        if inp.get("activeForm"):
+                            tk["doing"] = str(inp["activeForm"])[:160]
+                        st["todos"] = list(st["tasks"].values())
+                    if name == "TodoWrite" and isinstance(inp.get("todos"), list):   # the model's plan (the status tray shows it)
+                        st["todos"] = [{"text": str(t.get("content") or "")[:160], "doing": str(t.get("activeForm") or "")[:160],
+                                        "status": str(t.get("status") or "pending")} for t in inp["todos"] if isinstance(t, dict)][:30]
+        elif typ == "user" and (st.get("agents") or st.get("task_new")):   # a helper agent that answered is done; a to-do item got its number
+            for b in (obj.get("message") or {}).get("content") or []:
+                if isinstance(b, dict) and b.get("type") == "tool_result" and str(b.get("tool_use_id") or "") in (st.get("task_new") or {}):
+                    item = st["task_new"].pop(str(b["tool_use_id"]))
+                    m = _TASK_NO_RE.search(json.dumps(b.get("content")))
+                    tasks = st.setdefault("tasks", {})
+                    tasks[m.group(1) if m else str(len(tasks) + 1)] = item
+                    st["todos"] = list(tasks.values())
+                    continue
+                if isinstance(b, dict) and b.get("type") == "tool_result":
+                    ag = st["agents"].get(str(b.get("tool_use_id") or ""))
+                    if ag and not ag.get("bg"):
+                        ag["done"] = True
         ended = []
         if sub == "background_tasks_changed":          # the full list of running jobs (also sent when one STARTS)
             if obj.get("tasks") == [] and bg:
@@ -4213,6 +4526,9 @@ class Api:
             ids = TASK_ID_RE.findall(line)
             ended.extend(ids or [""] * line.count("<task-notification>"))
         for tid in ended:
+            ag = (st.get("agents") or {}).get(tid)
+            if ag:
+                ag["done"] = True
             if tid and tid in done:
                 continue
             if tid:
@@ -6058,6 +6374,8 @@ def main() -> None:
         store = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "Atlas" / "webview"
         try:
             store.mkdir(parents=True, exist_ok=True)
+            for cache in ("Cache", "Code Cache", "GPUCache"):   # old copies of Atlas's own page must never outlive an update (settings stay)
+                shutil.rmtree(store / "EBWebView" / "Default" / cache, ignore_errors=True)
             webview.start(_set_window_icon, private_mode=False, storage_path=str(store))
         except TypeError:   # an older pywebview without these options
             webview.start(_set_window_icon)

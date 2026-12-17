@@ -70,6 +70,17 @@ def new_session(d) -> str:
     return sid
 
 
+def ensure_session(d, sid: str) -> bool:
+    """Make sure chat `sid` exists (an empty chat that was cleaned up while it was still open on screen).
+    Returns True if it had to be made again."""
+    _validate_sid(sid)
+    if _path(_dir(d), sid).exists():
+        return False
+    now = _now_ns()
+    _write(d, sid, {"id": sid, "title": "New chat", "messages": [], "created": now, "updated": now})
+    return True
+
+
 def add_message(d, sid: str, role: str, text: str) -> None:
     _validate_sid(sid)
     if role not in ("user", "assistant"):

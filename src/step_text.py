@@ -173,7 +173,7 @@ def claude_step(line):
     return None
 
 
-HOUSEKEEPING = ("ToolSearch", "TodoWrite")  # internal bookkeeping: never shown as a step
+HOUSEKEEPING = ("ToolSearch", "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet")  # internal bookkeeping: never shown as a step
 
 
 def housekeeping_calls(line):

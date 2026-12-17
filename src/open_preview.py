@@ -2,6 +2,7 @@
 usage: python open_preview.py <http(s) address | path to an .html file or a site folder>
 Prints one line saying what happened. Never opens the normal browser."""
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -30,6 +31,7 @@ def main(arg: str) -> str:
     try:
         info = json.loads((ROOT / "logs" / "aura_ctl.json").read_text(encoding="utf-8"))
         params["token"] = info["token"]
+        params["chat"] = os.environ.get("ATLAS_CHAT") or "-"   # run outside a chat: the page is not tied to any chat
         r = requests.get("http://127.0.0.1:%d/open" % int(info["port"]), params=params, timeout=5)
         if r.status_code == 200:
             return "Opened in the Atlas preview panel: " + (params.get("url") or params.get("path"))

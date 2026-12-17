@@ -147,7 +147,7 @@ class Translator:
         self._open = False
         if self._own:
             return [{"t": "tool", "text": "", "own": _own_step(b)} for b in content
-                    if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") not in ("ToolSearch", "TodoWrite")]
+                    if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") not in ("ToolSearch", "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet")]   # bookkeeping: the plan shows in the status tray
         return [{"t": "tool", "text": "Atlas is working on it..."}]
 
     def _handle_result(self, obj):

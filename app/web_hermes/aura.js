@@ -696,8 +696,9 @@
     return IDEAS[idx];
   }
   function paintPlaceholder() {
-    var want;
-    if (messagesEl.querySelector(".msg")) { emptyIdea = ""; want = basePlaceholder.replace(/^Message (Aura|Atlas)/, "Reply to Atlas"); }
+    var want, ag = typeof chatAgent === "object" && chatAgent ? agentFor(currentId) : null;
+    if (ag) { emptyIdea = ""; want = (messagesEl.querySelector(".msg") ? "Reply to " : "Ask ") + ag.name + "…"; }   // an agent chat: no random idea
+    else if (messagesEl.querySelector(".msg")) { emptyIdea = ""; want = basePlaceholder.replace(/^Message (Aura|Atlas)/, "Reply to Atlas"); }
     else { if (!emptyIdea) emptyIdea = pickIdea(); want = emptyIdea; }
     if (input.placeholder !== want) input.placeholder = want;
   }
@@ -1070,6 +1071,8 @@
     del.title = "Delete chat";
     del.setAttribute("aria-label", "Delete chat " + title);
     del.addEventListener("click", function (e) { e.stopPropagation(); deleteChat(s); });
+    var sag = s.agent ? agentById(s.agent) : null;   // a chat with an agent shows its picture
+    if (sag) { row.classList.add("has-agent"); span.insertBefore(agentAvatar(sag, "xs"), span.firstChild); }
     if (s.pinned) { row.classList.add("pinned"); span.insertAdjacentHTML("afterbegin", ICO_PIN.replace("<svg ", '<svg class="pin-mark" ')); }
     row.appendChild(span);
     row.appendChild(dot);
@@ -1302,6 +1305,7 @@
     }, 180);
   }
   function histOpen() {
+    if (typeof agentsClose === "function") agentsClose(true);
     if (hvw) { hvw.q.focus(); return; }
     var main = $("main"); if (!main) return;
     var el = document.createElement("div"); el.id = "histView"; el.setAttribute("role", "region"); el.setAttribute("aria-label", "Chat history");
@@ -1339,6 +1343,647 @@
     hvw.el.remove(); hvw = null;
     if (!keepFocus && !document.querySelector(".modal-back")) focusInput();
   }
+  /* ---------- agents: named helpers with their own job (Researcher, Writer ...) and the ones you make yourself.
+     A page lists them; one click starts a chat that belongs to that agent (its own instructions and model). ---------- */
+  var AG_COLORS = [["#4f7cff", "#7a5cff"], ["#e0628f", "#ff9a62"], ["#2fb37c", "#1fc2c2"], ["#f0a43a", "#ff6a3d"],
+                   ["#9a6bff", "#5b8cff"], ["#12b3c4", "#3ddc97"], ["#c471f5", "#fa71cd"], ["#5b6170", "#a3a9b8"]];
+  var AG_CATS = [["all", "All"], ["mine", "Yours"], ["work", "Work"], ["learn", "Learn"], ["life", "Life"], ["create", "Create"]];
+  var agents = [], chatAgent = {}, agv = null, agCat = "all", agQuery = "";
+  /* ---------- agent art: every agent gets its own engraved celestial medallion (globe, rings, armillary sphere,
+     moon, sun, orbits, spiral, constellation), drawn once on a canvas in its colours and kept as a picture. ---------- */
+  var AG_MOTIFS = ["globe", "rings", "armillary", "moon", "sun", "orbits", "spiral", "stars"];
+  var agArtCache = {};
+  function agHash(s) { var h = 2166136261; s = String(s || ""); for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+  function agRng(seed) {
+    var a = seed >>> 0 || 1;
+    return function () { a = (a + 0x6D2B79F5) | 0; var t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  }
+  function agRgb(h) { h = String(h || "#7c8cff").replace("#", ""); if (h.length === 3) h = h.replace(/./g, "$&$&"); var n = parseInt(h, 16) || 0; return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+  function agMix(a, b, t) { return [0, 1, 2].map(function (i) { return Math.round(a[i] + (b[i] - a[i]) * t); }); }
+  function agCss(c, al) { return "rgba(" + c[0] + "," + c[1] + "," + c[2] + "," + (al == null ? 1 : al) + ")"; }
+  function agSpec(a) { // what to draw for an agent: its motif + variant (built-in: from its id; yours: the one you picked)
+    var m = /^art-(\d{1,4})$/.exec(a.icon || ""), n;
+    if (m) n = +m[1]; else n = AG_BUILTIN_ART[a.id] != null ? AG_BUILTIN_ART[a.id] : agHash(a.id || a.name) % 2048;
+    return { motif: AG_MOTIFS[n % AG_MOTIFS.length], seed: n, c1: a.color || "#7c8cff", c2: a.color2 || a.color || "#c86bff" };
+  }
+  var AG_BUILTIN_ART = { researcher: 7, writer: 6, planner: 5, "pc-helper": 2, tutor: 3, shopper: 4, email: 9, data: 10, career: 8,
+                         coder: 13, language: 16, translator: 24, chef: 12, fitness: 17, money: 20, travel: 0, gifts: 15, social: 22 };
+  function agArt(spec, px) {
+    var key = spec.motif + spec.seed + spec.c1 + spec.c2 + px;
+    if (agArtCache[key]) return agArtCache[key];
+    var S = px, cv = document.createElement("canvas"); cv.width = cv.height = S;
+    var g = cv.getContext("2d"), R = S / 2, rnd = agRng(agHash(spec.motif) ^ (spec.seed * 2654435761));
+    var c1 = agRgb(spec.c1), c2 = agRgb(spec.c2), K = [8, 9, 14], W = [255, 255, 255];
+    var ink = agMix(agMix(c1, c2, .3), W, .82), ink2 = agMix(c2, W, .45), deep = agMix(c1, K, .5), deep2 = agMix(c2, K, .72);
+    var lw = S / 260;
+    g.translate(R, R);
+    g.beginPath(); g.arc(0, 0, R, 0, Math.PI * 2); g.clip();
+    var bg = g.createRadialGradient(-R * .35, -R * .45, R * .05, 0, 0, R * 1.05);   // the night: lit top-left, deep at the rim
+    bg.addColorStop(0, agCss(agMix(c1, K, .12))); bg.addColorStop(.55, agCss(deep)); bg.addColorStop(1, agCss(deep2));
+    g.fillStyle = bg; g.fillRect(-R, -R, S, S);
+    for (var i = 0; i < S * .9; i++) { // star dust
+      var dx = (rnd() * 2 - 1) * R, dy = (rnd() * 2 - 1) * R, dr = rnd() * rnd() * lw * 2.2 + lw * .3;
+      g.fillStyle = agCss(ink, .12 + rnd() * .5); g.beginPath(); g.arc(dx, dy, dr, 0, 6.2832); g.fill();
+    }
+    function line(w, al, c) { g.lineWidth = lw * w; g.strokeStyle = agCss(c || ink, al); }
+    function circle(x, y, r) { g.beginPath(); g.arc(x, y, r, 0, 6.2832); }
+    function ell(x, y, rx, ry, rot) { g.beginPath(); g.ellipse(x, y, Math.max(rx, .01), Math.max(ry, .01), rot || 0, 0, 6.2832); }
+    function sphere(x, y, r, lightAng) { // a shaded ball: soft body, engraved hatching on the night side, a bright rim
+      var lx = Math.cos(lightAng) * r * .45, ly = Math.sin(lightAng) * r * .45;
+      var sg = g.createRadialGradient(x + lx, y + ly, r * .05, x, y, r);
+      sg.addColorStop(0, agCss(agMix(c1, W, .35))); sg.addColorStop(.5, agCss(agMix(c1, K, .2))); sg.addColorStop(1, agCss(agMix(c2, K, .7)));
+      g.fillStyle = sg; circle(x, y, r); g.fill();
+      g.save(); circle(x, y, r); g.clip();
+      g.beginPath(); g.rect(x - r * 2, y - r * 2, r * 4, r * 4); g.arc(x + lx * 1.5, y + ly * 1.5, r * 1.05, 0, 6.2832, true); g.clip("evenodd");
+      var step = Math.max(lw * 2.4, r / 26), ang = lightAng + Math.PI / 2;
+      g.translate(x, y); g.rotate(ang);
+      for (var k = -r; k <= r; k += step) { line(.75, .55); g.beginPath(); g.moveTo(-r, k); g.lineTo(r, k); g.stroke(); }
+      g.restore();
+      line(1.1, .7); circle(x, y, r); g.stroke();
+      for (var d = 0; d < r * 2.2; d++) { // stipple on the lit side
+        var a2 = rnd() * 6.2832, rr = Math.sqrt(rnd()) * r * .8;
+        var px2 = x + lx * .6 + Math.cos(a2) * rr * .55, py2 = y + ly * .6 + Math.sin(a2) * rr * .55;
+        g.fillStyle = agCss(W, .25 + rnd() * .35); circle(px2, py2, lw * (.35 + rnd() * .5)); g.fill();
+      }
+    }
+    function sparkle(x, y, s, al) {
+      g.fillStyle = agCss(W, al == null ? .95 : al);
+      g.beginPath(); g.moveTo(x, y - s); g.quadraticCurveTo(x, y, x + s, y); g.quadraticCurveTo(x, y, x, y + s); g.quadraticCurveTo(x, y, x - s, y); g.quadraticCurveTo(x, y, x, y - s); g.fill();
+    }
+    var tilt = (rnd() - .5) * .9, light = -2.2 + (rnd() - .5) * .8, M = spec.motif;
+    if (M === "globe") {
+      var r0 = R * .6; sphere(0, 0, r0, light);
+      g.save(); circle(0, 0, r0); g.clip(); g.rotate(tilt);
+      for (var m = 1; m < 6; m++) { line(.7, .55); ell(0, 0, r0 * Math.abs(Math.cos(m * Math.PI / 6)), r0, 0); g.stroke(); }
+      for (var p = -2; p <= 2; p++) { var yy = p * r0 / 3; line(.7, .5); ell(0, yy, Math.sqrt(r0 * r0 - yy * yy), r0 * .09, 0); g.stroke(); }
+      g.restore();
+      g.save(); g.rotate(tilt); line(.9, .55, ink2); ell(0, 0, R * .8, R * .2, 0); g.stroke(); g.restore();
+      line(1, .5); g.beginPath(); g.moveTo(Math.sin(tilt) * -R * .78, -Math.cos(tilt) * R * .78); g.lineTo(Math.sin(tilt) * R * .78, Math.cos(tilt) * R * .78); g.stroke();
+    } else if (M === "rings") {
+      var r1 = R * .4; g.save(); g.rotate(tilt - .35);
+      for (var q = 0; q < 5; q++) { line(q % 2 ? .6 : 1.1, .7, q % 2 ? ink2 : ink); ell(0, 0, R * (.62 + q * .06), R * (.62 + q * .06) * .3, 0); g.stroke(); }
+      g.restore();
+      sphere(0, 0, r1, light);
+      g.save(); g.rotate(tilt - .35); g.beginPath(); g.rect(-R, 0, R * 2, R); g.clip();
+      for (var q2 = 0; q2 < 5; q2++) { line(q2 % 2 ? .6 : 1.1, .8, q2 % 2 ? ink2 : ink); ell(0, 0, R * (.62 + q2 * .06), R * (.62 + q2 * .06) * .3, 0); g.stroke(); }
+      g.restore();
+      for (var mo = 0; mo < 2; mo++) { var ma = rnd() * 6.28; sphere(Math.cos(ma) * R * .78, Math.sin(ma) * R * .62, R * (.045 + rnd() * .04), light); }
+    } else if (M === "armillary") {
+      line(1.2, .8); circle(0, 0, R * .8); g.stroke(); line(.6, .5); circle(0, 0, R * .74); g.stroke();
+      for (var t = 0; t < 72; t++) { var ta = t * Math.PI / 36, tl = t % 6 ? .04 : .07; line(.6, .6); g.beginPath(); g.moveTo(Math.cos(ta) * R * .74, Math.sin(ta) * R * .74); g.lineTo(Math.cos(ta) * R * (.74 + tl), Math.sin(ta) * R * (.74 + tl)); g.stroke(); }
+      for (var b = 0; b < 4; b++) { line(b === 0 ? 1.4 : .9, .75, b % 2 ? ink2 : ink); ell(0, 0, R * .7, R * .7 * (.18 + rnd() * .5), tilt + b * .8); g.stroke(); }
+      sphere(0, 0, R * .2, light);
+      line(1.1, .75); g.beginPath(); g.moveTo(-R * .62, R * .62); g.lineTo(R * .62, -R * .62); g.stroke();
+      sparkle(R * .62, -R * .62, R * .07); sparkle(-R * .62, R * .62, R * .05, .7);
+    } else if (M === "moon") {
+      var r2 = R * .58; sphere(0, 0, r2, light);
+      g.save(); circle(0, 0, r2); g.clip();
+      for (var c = 0; c < 11; c++) { var ca = rnd() * 6.28, cr = Math.sqrt(rnd()) * r2 * .8, cs = r2 * (.05 + rnd() * .13);
+        line(.7, .55); circle(Math.cos(ca) * cr, Math.sin(ca) * cr, cs); g.stroke();
+        g.fillStyle = agCss(K, .18); circle(Math.cos(ca) * cr + cs * .2, Math.sin(ca) * cr + cs * .2, cs * .75); g.fill(); }
+      g.restore();
+      for (var s2 = 0; s2 < 5; s2++) sparkle((rnd() * 2 - 1) * R * .85, (rnd() * 2 - 1) * R * .85, R * (.03 + rnd() * .04), .85);
+    } else if (M === "sun") {
+      var n2 = 32; g.save(); g.rotate(rnd());
+      for (var ray = 0; ray < n2; ray++) { var ra = ray * Math.PI * 2 / n2, long = ray % 2 === 0, rl = R * (long ? .82 : .66), wdt = long ? .055 : .035;
+        g.fillStyle = agCss(long ? ink : ink2, long ? .85 : .6);
+        g.beginPath(); g.moveTo(Math.cos(ra - wdt) * R * .36, Math.sin(ra - wdt) * R * .36); g.lineTo(Math.cos(ra) * rl, Math.sin(ra) * rl); g.lineTo(Math.cos(ra + wdt) * R * .36, Math.sin(ra + wdt) * R * .36); g.fill(); }
+      g.restore();
+      line(.8, .6); circle(0, 0, R * .4); g.stroke();
+      sphere(0, 0, R * .32, light);
+      line(.6, .45); circle(0, 0, R * .88); g.stroke();
+    } else if (M === "orbits") {
+      g.save(); g.rotate(tilt);
+      for (var o = 1; o <= 4; o++) { var orx = R * (.22 + o * .15), ory = orx * .55;
+        g.setLineDash(o % 2 ? [] : [lw * 3, lw * 3]); line(.8, .6, o % 2 ? ink : ink2); ell(0, 0, orx, ory, 0); g.stroke(); g.setLineDash([]);
+        var oa = rnd() * 6.28; sphere(Math.cos(oa) * orx, Math.sin(oa) * ory, R * (.035 + rnd() * .045), light); }
+      g.restore();
+      var sg2 = g.createRadialGradient(0, 0, 0, 0, 0, R * .22); sg2.addColorStop(0, agCss(W, .9)); sg2.addColorStop(.35, agCss(ink2, .5)); sg2.addColorStop(1, agCss(ink2, 0));
+      g.fillStyle = sg2; circle(0, 0, R * .22); g.fill(); sparkle(0, 0, R * .12);
+    } else if (M === "spiral") {
+      var arms = 2 + Math.floor(rnd() * 2), rot0 = rnd() * 6.28;
+      for (var arm = 0; arm < arms; arm++) for (var j = 0; j < 260; j++) {
+        var th = j * .045, rad = R * .04 * Math.exp(.21 * th); if (rad > R * .86) break;
+        var aa = th + rot0 + arm * Math.PI * 2 / arms + (rnd() - .5) * .25, jit = (rnd() - .5) * rad * .18;
+        g.fillStyle = agCss(rnd() < .3 ? ink2 : ink, .3 + rnd() * .6); circle(Math.cos(aa) * (rad + jit), Math.sin(aa) * (rad + jit), lw * (.4 + rnd() * 1.4 + rad / R * 1.2)); g.fill();
+      }
+      var cg = g.createRadialGradient(0, 0, 0, 0, 0, R * .3); cg.addColorStop(0, agCss(W, .95)); cg.addColorStop(.3, agCss(ink, .5)); cg.addColorStop(1, agCss(ink, 0));
+      g.fillStyle = cg; circle(0, 0, R * .3); g.fill();
+    } else { // stars: a constellation chart
+      line(.5, .3); for (var cc = 1; cc <= 3; cc++) { circle(0, 0, R * cc * .27); g.stroke(); }
+      for (var rl2 = 0; rl2 < 12; rl2++) { var la = rl2 * Math.PI / 6; g.beginPath(); g.moveTo(0, 0); g.lineTo(Math.cos(la) * R * .82, Math.sin(la) * R * .82); g.stroke(); }
+      var pts = [], np = 6 + Math.floor(rnd() * 3), pa = rnd() * 6.28;
+      for (var k2 = 0; k2 < np; k2++) { pa += .6 + rnd() * .9; var pr = R * (.2 + rnd() * .55); pts.push([Math.cos(pa) * pr, Math.sin(pa) * pr]); }
+      line(1, .75, ink2); g.beginPath(); pts.forEach(function (pt, ii) { if (ii) g.lineTo(pt[0], pt[1]); else g.moveTo(pt[0], pt[1]); }); g.stroke();
+      pts.forEach(function (pt, ii) { sparkle(pt[0], pt[1], R * (ii % 3 === 0 ? .09 : .055)); });
+    }
+    line(1.3, .55); circle(0, 0, R * .955); g.stroke();   // the medallion rim
+    line(.6, .25); circle(0, 0, R * .915); g.stroke();
+    var vg = g.createRadialGradient(0, 0, R * .55, 0, 0, R); vg.addColorStop(0, "rgba(0,0,0,0)"); vg.addColorStop(1, "rgba(0,0,0,.45)");
+    g.fillStyle = vg; g.fillRect(-R, -R, S, S);
+    var sh = g.createLinearGradient(-R, -R, R * .2, R * .2); sh.addColorStop(0, "rgba(255,255,255,.16)"); sh.addColorStop(.5, "rgba(255,255,255,0)");
+    g.fillStyle = sh; g.fillRect(-R, -R, S, S);
+    var url = cv.toDataURL("image/png");
+    agArtCache[key] = url;
+    return url;
+  }
+  function agentsLoad() {
+    if (!api || !api.agents_list) return Promise.resolve(agents);
+    return api.agents_list().then(function (l) { if (l) agents = l; return agents; }).catch(function () { return agents; });
+  }
+  function agentById(id) { for (var i = 0; i < agents.length; i++) if (agents[i].id === id) return agents[i]; return null; }
+  function agEl(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function agSvg(path) { return '<svg viewBox="0 0 24 24" aria-hidden="true">' + path + "</svg>"; }
+  function agCatName(id) { for (var i = 0; i < AG_CATS.length; i++) if (AG_CATS[i][0] === id) return AG_CATS[i][1]; return ""; }
+  function agModel(id) { return String(modeLabel(id) || id || "").replace(/^Claude /, ""); }
+  function agentFor(sid) { // the agent of a chat: known from starting it, or from the chat list
+    if (!sid) return null;
+    if (chatAgent[sid]) return chatAgent[sid];
+    var s = sessions.filter(function (x) { return x.id === sid; })[0];
+    var a = s && s.agent ? agentById(s.agent) : null;
+    if (a) chatAgent[sid] = a;
+    return a;
+  }
+  function agentsOpen(id) {
+    if (!api || !api.agents_list) { toast("One moment, still loading."); return; }
+    histClose(true);
+    if (!agv) {
+      agv = agEl("div"); agv.id = "agentsView"; agv.setAttribute("role", "region"); agv.setAttribute("aria-label", "Agents"); agv.tabIndex = -1;
+      $("main").appendChild(agv);
+      $("railAgents").classList.add("on");
+    }
+    agentsLoad().then(function () { if (!agv) return; if (id && agentById(id)) agentPage(agentById(id)); else agentsHome(); });
+  }
+  function agentsClose(keepFocus) {
+    if (!agv) return;
+    agv.remove(); agv = null;
+    $("railAgents").classList.remove("on");
+    if (!keepFocus && !document.querySelector(".modal-back")) focusInput();
+  }
+  function agClose() {
+    var x = agEl("button", "ag-x"); x.type = "button"; x.title = "Close (Esc)"; x.setAttribute("aria-label", "Close agents");
+    x.innerHTML = agSvg('<path d="M6 6l12 12M18 6L6 18"/>');
+    x.addEventListener("click", function () { agentsClose(); });
+    return x;
+  }
+  function agentAvatar(a, size) { // the agent's picture: your own upload, else its engraved medallion (see agArt)
+    var px = { xs: 18, sm: 28, md: 64, xl: 76, lg: 112 }[size] || 40;
+    var s = document.createElement("span"); s.className = "ag-av" + (size ? " ag-" + size : ""); s.setAttribute("aria-hidden", "true");
+    s.style.setProperty("--ag", a.color || "#7c8cff");
+    var im = document.createElement("img"); im.alt = ""; im.draggable = false;
+    im.src = a.image || agArt(agSpec(a), Math.round(px * Math.max(2, window.devicePixelRatio || 1)));
+    s.appendChild(im);
+    return s;
+  }
+  function agMeta(a) { return agModel(a.model) + " · " + (a.builtin ? agCatName(a.category) : "Yours"); }
+  function agentRow(a, i) {
+    var row = agEl("button", "ag-item"); row.type = "button"; row.setAttribute("role", "listitem"); row.style.animationDelay = Math.min(i * 16, 240) + "ms";
+    row.setAttribute("aria-label", a.name + ": " + (a.desc || ""));
+    row.appendChild(agentAvatar(a));
+    var tx = agEl("span", "ag-itxt");
+    tx.appendChild(agEl("span", "ag-name", a.name));
+    tx.appendChild(agEl("span", "ag-desc", a.desc || "Your own agent."));
+    row.appendChild(tx);
+    row.appendChild(agEl("span", "ag-sig", agModel(a.model)));
+    row.insertAdjacentHTML("beforeend", '<span class="ag-chev">' + agSvg('<path d="M9 6l6 6-6 6"/>') + "</span>");
+    row.addEventListener("click", function () { agentPage(a); });
+    return row;
+  }
+  function agPanel(title, count, rows, cls) {
+    var sec = agEl("section", "ag-section" + (cls ? " " + cls : ""));
+    var h = agEl("h3", "ag-sec"); h.appendChild(agEl("span", "", title)); if (count != null) h.appendChild(agEl("span", "ag-count", String(count)));
+    sec.appendChild(h);
+    var p = agEl("div", "ag-panel"); p.setAttribute("role", "list");
+    rows.forEach(function (r) { p.appendChild(r); });
+    sec.appendChild(p);
+    return sec;
+  }
+  function agBtn(cls, label, icon, fn) {
+    var b = agEl("button", cls); b.type = "button";
+    if (icon) b.innerHTML = agSvg(icon);
+    if (label) b.appendChild(agEl("span", "", label));
+    if (fn) b.addEventListener("click", fn);
+    return b;
+  }
+  function agentsHome() {
+    if (!agv) return;
+    agv.textContent = ""; agv.scrollTop = 0;
+    var inn = agEl("div", "ag-in");
+    var head = agEl("header", "ag-head"), ht = agEl("div", "ag-htxt");
+    ht.appendChild(agEl("h1", "ag-title", "Agents"));
+    ht.appendChild(agEl("p", "ag-lead", "Every agent on this PC. Open one to chat with it or change how it works."));
+    head.appendChild(ht);
+    var acts = agEl("div", "ag-acts");
+    var sl = agEl("label", "ag-search"); sl.innerHTML = agSvg('<circle cx="11" cy="11" r="6"/><path d="M16 16l4 4"/>');
+    var q = agEl("input"); q.type = "text"; q.placeholder = "Search agents"; q.value = agQuery; q.setAttribute("aria-label", "Search agents"); q.spellcheck = false;
+    sl.appendChild(q); acts.appendChild(sl);
+    acts.appendChild(agBtn("ag-btn ag-create", "Create agent", '<path d="M12 5v14M5 12h14"/>', function () { agentEdit(null); }));
+    acts.appendChild(agClose());
+    head.appendChild(acts);
+    inn.appendChild(head);
+    var body = agEl("div", "ag-body"); inn.appendChild(body);
+    function fill() {
+      body.textContent = "";
+      var words = agQuery.toLowerCase().split(/\s+/).filter(Boolean), n = 0;
+      function hit(a) { var hay = (a.name + " " + (a.desc || "") + " " + agCatName(a.category)).toLowerCase(); return words.every(function (w) { return hay.indexOf(w) >= 0; }); }
+      var own = agents.filter(function (a) { return !a.builtin && hit(a); });
+      var rows = own.map(function (a) { return agentRow(a, n++); });
+      if (!words.length) {
+        var nw = agEl("button", "ag-item ag-newrow"); nw.type = "button";
+        nw.innerHTML = '<span class="ag-newav">' + agSvg('<path d="M12 5v14M5 12h14"/>') + "</span>";
+        var nt = agEl("span", "ag-itxt"); nt.appendChild(agEl("span", "ag-name", "Create agent")); nt.appendChild(agEl("span", "ag-desc", "Give it a name, a job and a picture."));
+        nw.appendChild(nt);
+        nw.addEventListener("click", function () { agentEdit(null); });
+        rows.push(nw);
+      }
+      if (rows.length) body.appendChild(agPanel("Your agents", own.length, rows));
+      AG_CATS.forEach(function (c) {
+        if (c[0] === "all" || c[0] === "mine") return;
+        var list = agents.filter(function (a) { return a.builtin && a.category === c[0] && hit(a); });
+        if (list.length) body.appendChild(agPanel(c[1], list.length, list.map(function (a) { return agentRow(a, n++); })));
+      });
+      if (!body.querySelector(".ag-item:not(.ag-newrow)") && words.length) body.appendChild(agEl("div", "ag-none", "No agent matches “" + agQuery + "”."));
+    }
+    q.addEventListener("input", function () { agQuery = q.value.trim(); fill(); });
+    fill();
+    agv.appendChild(inn);
+    agv.focus({ preventScroll: true });   // keys (Tab, Esc) work at once, without a ring on a row
+  }
+  function agCrumbs(parts) { // Agents > Name > ...; every part but the last goes back
+    var c = agEl("nav", "ag-crumb"); c.setAttribute("aria-label", "Path");
+    parts.forEach(function (p, i) {
+      if (i) c.insertAdjacentHTML("beforeend", agSvg('<path d="M9 6l6 6-6 6"/>'));
+      if (p[1]) { var b = agEl("button", "ag-back", p[0]); b.type = "button"; b.addEventListener("click", p[1]); c.appendChild(b); }
+      else c.appendChild(agEl("span", "", p[0]));
+    });
+    return c;
+  }
+  function agMenu(anchor, items) { // a small menu under a button (Make a copy, Edit, Delete / models)
+    var old = document.querySelector(".ag-menu"); if (old) { old.remove(); if (old._for === anchor) return; }
+    var m = agEl("div", "ag-menu"); m.setAttribute("role", "menu"); m._for = anchor;
+    items.forEach(function (it) {
+      if (it.group) { m.appendChild(agEl("div", "ag-mgroup", it.group)); return; }
+      var b = agEl("button", "ag-mitem" + (it.danger ? " danger" : "") + (it.on ? " on" : ""), it.label); b.type = "button"; b.setAttribute("role", "menuitem");
+      if (it.note) b.appendChild(agEl("span", "ag-mnote", it.note));
+      b.addEventListener("click", function () { m.remove(); it.fn(); });
+      m.appendChild(b);
+    });
+    agv.appendChild(m);
+    var r = anchor.getBoundingClientRect(), vr = agv.getBoundingClientRect();
+    var left = Math.min(r.right - vr.left - m.offsetWidth, vr.width - m.offsetWidth - 12);
+    m.style.left = Math.max(12, left) + "px";
+    var top = r.bottom - vr.top + agv.scrollTop + 6;
+    if (r.bottom + m.offsetHeight + 12 > window.innerHeight) top = r.top - vr.top + agv.scrollTop - m.offsetHeight - 6;
+    m.style.top = Math.max(8, top) + "px";
+    setTimeout(function () {
+      function off(e) { if (!m.contains(e.target) && e.target !== anchor) { m.remove(); document.removeEventListener("mousedown", off, true); } }
+      document.addEventListener("mousedown", off, true);
+    }, 0);
+  }
+  function agModelMenu(a, anchor) {
+    var items = [], last = "";
+    MODES.forEach(function (m) {
+      if (m.id === "polish" || m.id === "big") return;
+      var g = m.group || "Models"; if (g !== last) { items.push({ group: g }); last = g; }
+      items.push({ label: (m.full || m.label || m.id).replace(/^Claude /, ""), on: m.id === a.model, fn: function () {
+        api.agent_set_model(a.id, m.id).then(function (r) {
+          if (!r || !r.ok) { toast("Could not change the model."); return; }
+          agentsLoad().then(function () { var x = agentById(a.id) || r.agent; if (agv) agentPage(x); toast(x.name + " now uses " + agModel(x.model) + "."); });
+        });
+      } });
+    });
+    agMenu(anchor, items);
+  }
+  function agentPage(a) {
+    if (!agv) return;
+    agv.textContent = ""; agv.scrollTop = 0;
+    var ban = agEl("div", "ag-banner"); ban.style.setProperty("--ag", a.color || "#7c8cff");
+    var bimg = agEl("img"); bimg.alt = ""; bimg.src = a.image || agArt(agSpec(a), 640); ban.appendChild(bimg);
+    agv.appendChild(ban);
+    var inn = agEl("div", "ag-in ag-detail"); inn.style.setProperty("--ag", a.color || "#7c8cff");
+    var top = agEl("div", "ag-top");
+    top.appendChild(agCrumbs([["Agents", agentsHome], [a.name]]));
+    top.appendChild(agClose());
+    inn.appendChild(top);
+    var hero = agEl("div", "ag-hero");
+    var left = agEl("div", "ag-htxt");
+    var nm = agEl("div", "ag-hname");
+    nm.appendChild(agentAvatar(a, "md"));
+    nm.appendChild(agEl("h1", "ag-title", a.name));
+    nm.appendChild(agEl("span", "ag-badge" + (a.builtin ? "" : " mine"), a.builtin ? "Ready to use" : "Yours"));
+    left.appendChild(nm);
+    left.appendChild(agEl("p", "ag-sigline", (a.builtin ? agCatName(a.category) + " agent" : "Your agent") + " · " + agModel(a.model)));
+    left.appendChild(agEl("p", "ag-lead", a.desc || "Your own agent."));
+    hero.appendChild(left);
+    var acts = agEl("div", "ag-hacts");
+    acts.appendChild(agBtn("ag-btn ag-primary", "Chat with agent", "", function () { agentStart(a); }));
+    var more = agBtn("ag-btn ag-sq", "", '<circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/>');
+    more.title = "More"; more.setAttribute("aria-label", "More"); more.setAttribute("aria-haspopup", "menu");
+    more.addEventListener("click", function () {
+      agMenu(more, a.builtin ? [{ label: "Make a copy", note: "to change it", fn: function () { agentEdit(a, true); } }]
+        : [{ label: "Edit", fn: function () { agentEdit(a); } }, { label: "Make a copy", fn: function () { agentEdit(a, true); } }, { label: "Delete", danger: true, fn: function () { agentDelete(a); } }]);
+    });
+    acts.appendChild(more);
+    hero.appendChild(acts);
+    inn.appendChild(hero);
+    function setRow(label, sub, value, onClick) {
+      var r = agEl(onClick ? "button" : "div", "ag-row" + (onClick ? " ag-ask" : "")); if (onClick) { r.type = "button"; r.addEventListener("click", function () { onClick(r); }); }
+      var l = agEl("span", "ag-rl"); l.appendChild(agEl("span", "ag-rt", label)); if (sub) l.appendChild(agEl("span", "ag-rs", sub));
+      r.appendChild(l);
+      if (value) r.appendChild(agEl("span", "ag-rv", value));
+      if (onClick) r.insertAdjacentHTML("beforeend", agSvg('<path d="M9 6l6 6-6 6"/>'));
+      return r;
+    }
+    var edit = a.builtin ? function () { agentEdit(a, true); } : function () { agentEdit(a); };
+    inn.appendChild(agPanel("Who it is", null, [
+      setRow("Name and picture", a.builtin ? "Make a copy to change it" : "", a.name, edit),
+      setRow("Instructions", "What it is told at the start of every chat", "", function () { agentInstr(a); })]));
+    inn.appendChild(agPanel("How it thinks", null, [
+      setRow("AI model", "The model its new chats start with", agModel(a.model), function (r) { agModelMenu(a, r.querySelector(".ag-rv") || r); }),
+      setRow("Memory", "What Atlas remembers about you is shared with every agent", "Shared")]));
+    var full = typeof isChatMode !== "function" || isChatMode(a.model);
+    inn.appendChild(agPanel("What it can use", null, [full ? setRow("Everything Atlas can do", "Web, files and commands on this PC, the preview panel, pictures and reminders", "On")
+                                                         : setRow("Chat", "This model answers in the chat. Pick a Claude model for web, files and PC work", "Chat only")]));
+    if (a.starters && a.starters.length) {
+      inn.appendChild(agPanel("Try asking", null, a.starters.map(function (t) { return setRow(t.trim(), "", "", function () { agentStart(a, t); }); })));
+    }
+    agv.appendChild(inn);
+    agv.focus({ preventScroll: true });
+  }
+  function agentInstr(a) { // its instructions on their own page (like Hermes): read for ready-made agents, edit for yours
+    if (!agv) return;
+    agv.textContent = ""; agv.scrollTop = 0;
+    var inn = agEl("div", "ag-in ag-detail");
+    var top = agEl("div", "ag-top");
+    top.appendChild(agCrumbs([["Agents", agentsHome], [a.name, function () { agentPage(agentById(a.id) || a); }], ["Instructions"]]));
+    top.appendChild(agClose());
+    inn.appendChild(top);
+    inn.appendChild(agEl("h1", "ag-title", "Instructions"));
+    inn.appendChild(agEl("p", "ag-lead", "What " + a.name + " is told at the start of every chat. Changes apply to new chats."));
+    var box = agEl("div", "ag-panel ag-editor");
+    var ta = agEl("textarea"); ta.value = a.instructions || ""; ta.spellcheck = true; ta.setAttribute("aria-label", "Instructions");
+    ta.placeholder = "How it should work, in your own words. Empty = it simply follows its description.";
+    if (a.builtin) ta.readOnly = true;
+    box.appendChild(ta);
+    var foot = agEl("div", "ag-efoot");
+    var cnt = agEl("span", "ag-sig"); foot.appendChild(cnt);
+    function count() { cnt.textContent = "Characters: " + ta.value.length; }
+    ta.addEventListener("input", count); count();
+    if (a.builtin) foot.appendChild(agBtn("ag-btn", "Make a copy to change it", "", function () { agentEdit(a, true); }));
+    else {
+      var save = agBtn("ag-btn ag-primary", "Save", "", function () {
+        save.disabled = true;
+        api.agent_update(a.id, { instructions: ta.value.trim() }).then(function (r) {
+          save.disabled = false;
+          if (!r || !r.ok) { toast((r && r.error) || "Could not save."); return; }
+          agentsLoad().then(function () { a = agentById(a.id) || r.agent; toast("Saved. New chats use it."); });
+        });
+      });
+      foot.appendChild(save);
+    }
+    box.appendChild(foot);
+    inn.appendChild(box);
+    agv.appendChild(inn);
+    if (!a.builtin) ta.focus(); else agv.focus({ preventScroll: true });
+  }
+  /* Create / edit an agent (like Hermes' New agent): picture (artwork in a colour, or your own upload), name,
+     what it does, and under Advanced the instructions and the model. A ready-made agent can be copied, then changed. */
+  function agentEdit(a, copy) {
+    var isNew = !a || copy, prev = document.activeElement;
+    var st = { color: a ? a.color : AG_COLORS[0][0], color2: a ? (a.color2 || a.color) : AG_COLORS[0][1],
+               icon: "art-" + (a ? agSpec(a).seed : Math.floor(Math.random() * 2048)), image: a ? (a.image || "") : "", tab: a && a.image ? "up" : "art" }, page = 0;
+    if (typeof ovSuspend === "function") ovSuspend();
+    var back = agEl("div", "modal-back ag-dlg-back");
+    var card = agEl("div", "ag-dlg"); card.setAttribute("role", "dialog"); card.setAttribute("aria-modal", "true"); card.setAttribute("aria-labelledby", "agDlgT");
+    var hd = agEl("div", "ag-dhead");
+    var ttl = agEl("h2", "ag-title", isNew ? (copy ? "Copy " + a.name : "New agent") : "Edit agent"); ttl.id = "agDlgT";
+    hd.appendChild(ttl);
+    hd.appendChild(agEl("p", "", "A named helper with its own job, instructions and model."));
+    var xb = agEl("button", "ag-x"); xb.type = "button"; xb.setAttribute("aria-label", "Close"); xb.innerHTML = agSvg('<path d="M6 6l12 12M18 6L6 18"/>');
+    hd.appendChild(xb);
+    card.appendChild(hd);
+    var bodyEl = agEl("div", "ag-dbody");
+    var prevWrap = agEl("div", "ag-prev"); bodyEl.appendChild(prevWrap);
+    var look = agEl("div", "ag-look");
+    var seg = agEl("div", "ag-seg"); seg.setAttribute("role", "tablist");
+    var tArt = agEl("button", "", "Artwork"), tUp = agEl("button", "", "Upload");
+    [tArt, tUp].forEach(function (b) { b.type = "button"; b.setAttribute("role", "tab"); seg.appendChild(b); });
+    tArt.addEventListener("click", function () { st.tab = "art"; st.image = ""; paint(true); });
+    tUp.addEventListener("click", function () { st.tab = "up"; paint(); });
+    look.appendChild(seg);
+    var artBox = agEl("div", "ag-artbox");
+    var sw = agEl("div", "ag-sw"); sw.setAttribute("role", "radiogroup"); sw.setAttribute("aria-label", "Colours");
+    AG_COLORS.forEach(function (c) {
+      var b = agEl("button", "ag-swb"); b.type = "button"; b.setAttribute("role", "radio"); b.title = "Colour";
+      b.style.setProperty("--ag", c[0]); b.style.setProperty("--ag2", c[1]);
+      b.addEventListener("click", function () { st.color = c[0]; st.color2 = c[1]; paint(true); });
+      b._c = c; sw.appendChild(b);
+    });
+    var shuf = agBtn("ag-btn ag-small", "Shuffle", '<path d="M4 7h3.5c4 0 5 10 9 10H20M4 17h3.5c1.6 0 2.7-1.6 3.6-3.5M14 9.5c.8-1.4 1.6-2.5 2.5-2.5H20M17.5 4.5L20 7l-2.5 2.5M17.5 14.5L20 17l-2.5 2.5"/>', function () { page++; paint(true); });
+    shuf.title = "Show other pictures";
+    var row1 = agEl("div", "ag-picktop"); row1.appendChild(sw); row1.appendChild(shuf);
+    artBox.appendChild(row1);
+    var ic = agEl("div", "ag-arts"); ic.setAttribute("role", "radiogroup"); ic.setAttribute("aria-label", "Picture");
+    artBox.appendChild(ic);
+    look.appendChild(artBox);
+    var upBox = agEl("div", "ag-upbox");
+    var file = agEl("input"); file.type = "file"; file.accept = "image/png,image/jpeg,image/webp"; file.hidden = true;
+    var drop = agEl("button", "ag-drop"); drop.type = "button";
+    drop.innerHTML = agSvg('<path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M5 15v3.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V15"/>');
+    drop.appendChild(agEl("span", "ag-dt", "Choose a picture"));
+    drop.appendChild(agEl("span", "ag-ds", "PNG, JPG or WebP. It is cropped to a circle."));
+    drop.addEventListener("click", function () { file.click(); });
+    var upErr = agEl("div", "ag-err");
+    var rm = agBtn("ag-btn ag-small", "Remove picture", "", function () { st.image = ""; paint(); });
+    upBox.appendChild(file); upBox.appendChild(drop); upBox.appendChild(upErr); upBox.appendChild(rm);
+    look.appendChild(upBox);
+    function takeFile(f) {
+      upErr.textContent = "";
+      if (!f) return;
+      if (!/^image\/(png|jpeg|webp)$/.test(f.type)) { upErr.textContent = "Use a PNG, JPG or WebP picture."; return; }
+      if (f.size > 25 * 1024 * 1024) { upErr.textContent = "That picture is too big (over 25 MB)."; return; }
+      var rd = new FileReader();
+      rd.onload = function () {
+        var img = new Image();
+        img.onload = function () { // square crop from the middle, 256 px, as a small JPG
+          var c = document.createElement("canvas"); c.width = c.height = 256;
+          var s = Math.min(img.naturalWidth, img.naturalHeight), x = (img.naturalWidth - s) / 2, y = (img.naturalHeight - s) / 2;
+          var g = c.getContext("2d"); g.fillStyle = "#000"; g.fillRect(0, 0, 256, 256); g.drawImage(img, x, y, s, s, 0, 0, 256, 256);
+          st.image = c.toDataURL("image/jpeg", .86); st.tab = "up"; paint();
+        };
+        img.onerror = function () { upErr.textContent = "That picture could not be read."; };
+        img.src = rd.result;
+      };
+      rd.readAsDataURL(f);
+    }
+    file.addEventListener("change", function () { takeFile(file.files && file.files[0]); file.value = ""; });
+    drop.addEventListener("dragover", function (e) { e.preventDefault(); drop.classList.add("over"); });
+    drop.addEventListener("dragleave", function () { drop.classList.remove("over"); });
+    drop.addEventListener("drop", function (e) { e.preventDefault(); drop.classList.remove("over"); takeFile(e.dataTransfer.files && e.dataTransfer.files[0]); });
+    bodyEl.appendChild(look);
+    function field(label, el, hint) {
+      var w = agEl("label", "ag-field"); w.appendChild(agEl("span", "ag-flabel", label)); w.appendChild(el);
+      if (hint) w.appendChild(agEl("span", "ag-hint", hint));
+      return w;
+    }
+    var nameIn = agEl("input"); nameIn.type = "text"; nameIn.maxLength = 40; nameIn.placeholder = "e.g. Chef, Study buddy, Inbox helper"; nameIn.value = a ? (copy ? a.name + " (mine)" : a.name).slice(0, 40) : "";
+    var descIn = agEl("textarea"); descIn.rows = 2; descIn.maxLength = 200; descIn.placeholder = "What should this agent help with?"; descIn.value = a ? (a.desc || "") : "";
+    bodyEl.appendChild(field("Name", nameIn, "Shown in your chats and agent list."));
+    bodyEl.appendChild(field("Description", descIn));
+    var more = agEl("details", "ag-more"); if (copy || (a && a.instructions)) more.open = true;
+    var sm = agEl("summary", "", "Advanced"); more.appendChild(sm);
+    var insIn = agEl("textarea"); insIn.rows = 5; insIn.maxLength = 4000; insIn.placeholder = "How it should work, in your own words. Leave empty and it simply follows the description.";
+    insIn.value = a ? (a.instructions || "") : "";
+    more.appendChild(field("Instructions", insIn));
+    var sel = agEl("select", "ag-sel");
+    var groups = {};
+    MODES.forEach(function (m) {
+      if (m.id === "polish" || m.id === "big") return;
+      var gname = m.group || "Models", g = groups[gname];
+      if (!g) { g = groups[gname] = agEl("optgroup"); g.label = gname; sel.appendChild(g); }
+      var o = agEl("option", "", (m.full || m.label || m.id).replace(/^Claude /, "")); o.value = m.id; g.appendChild(o);
+    });
+    var want = a ? a.model : "claude";
+    if (!MODES.some(function (m) { return m.id === want; })) { var o2 = agEl("option", "", want); o2.value = want; sel.insertBefore(o2, sel.firstChild); }
+    sel.value = want;
+    more.appendChild(field("AI model", sel, "The model its new chats start with. You can still switch inside a chat."));
+    bodyEl.appendChild(more);
+    var err = agEl("div", "ag-err"); err.setAttribute("role", "alert"); bodyEl.appendChild(err);
+    card.appendChild(bodyEl);
+    var ft = agEl("div", "ag-dfoot");
+    var no = agBtn("ag-btn", "Cancel", "", null);
+    var ok = agBtn("ag-btn ag-primary", isNew ? "Create agent" : "Save", "", null);
+    ft.appendChild(no); ft.appendChild(ok);
+    card.appendChild(ft);
+    back.appendChild(card); document.body.appendChild(back);
+    requestAnimationFrame(function () { back.classList.add("show"); });
+    function paint(grid) {
+      prevWrap.textContent = "";
+      prevWrap.appendChild(agentAvatar({ id: "x", color: st.color, color2: st.color2, icon: st.icon, image: st.image }, "md"));
+      tArt.classList.toggle("on", st.tab === "art"); tUp.classList.toggle("on", st.tab === "up");
+      tArt.setAttribute("aria-selected", st.tab === "art" ? "true" : "false"); tUp.setAttribute("aria-selected", st.tab === "up" ? "true" : "false");
+      artBox.hidden = st.tab !== "art"; upBox.hidden = st.tab !== "up"; rm.hidden = !st.image;
+      drop.querySelector(".ag-dt").textContent = st.image ? "Choose another picture" : "Choose a picture";
+      Array.prototype.forEach.call(sw.children, function (b) { var on = b._c[0] === st.color && b._c[1] === st.color2; b.classList.toggle("on", on); b.setAttribute("aria-checked", on ? "true" : "false"); });
+      if (grid || !ic.children.length) {
+        ic.textContent = "";
+        var cur = +st.icon.slice(4), ns = [];
+        for (var k = 0; k < 24; k++) ns.push(((page * 3 + Math.floor(k / 8)) * 8 + (k % 8)) % 2048);   // each row: all 8 kinds, a new variant per row
+        if (page === 0 && ns.indexOf(cur) < 0) ns[cur % 8] = cur;   // the current picture is always on the first page
+        ns.forEach(function (n) {
+          var b = agEl("button", "ag-artb"); b.type = "button"; b.setAttribute("role", "radio"); b.title = "Picture"; b._n = n;
+          b.appendChild(agentAvatar({ id: "x", color: st.color, color2: st.color2, icon: "art-" + n }, "sm"));
+          b.addEventListener("click", function () { st.icon = "art-" + n; st.image = ""; paint(); });
+          ic.appendChild(b);
+        });
+      }
+      Array.prototype.forEach.call(ic.children, function (b) { var on = !st.image && "art-" + b._n === st.icon; b.classList.toggle("on", on); b.setAttribute("aria-checked", on ? "true" : "false"); });
+      ok.disabled = !nameIn.value.trim();
+    }
+    var closed = false;
+    function close() {
+      if (closed) return; closed = true;
+      document.removeEventListener("keydown", onKey, true);
+      back.classList.remove("show");
+      setTimeout(function () {
+        back.remove();
+        if (typeof ovResume === "function") ovResume();
+        if (prev && prev.focus && document.contains(prev)) { try { prev.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }
+      }, 180);
+    }
+    function onKey(e) {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
+      else if (e.key === "Enter" && e.target === nameIn) { e.preventDefault(); save(); }
+    }
+    function save() {
+      if (ok.disabled) return;
+      err.textContent = "";
+      var data = { name: nameIn.value.trim(), desc: descIn.value.trim(), instructions: insIn.value.trim(), model: sel.value,
+                   color: st.color, color2: st.color2, icon: st.icon, image: st.image || "" };
+      if (isNew && copy && a.starters) data.starters = a.starters.slice(0, 4);
+      ok.disabled = true;
+      (isNew ? api.agent_create(data) : api.agent_update(a.id, data)).then(function (r) {
+        if (!r || !r.ok) { err.textContent = (r && r.error) || "Could not save the agent."; ok.disabled = false; return; }
+        close();
+        agentsLoad().then(function () {
+          Object.keys(chatAgent).forEach(function (k) { if (chatAgent[k] && chatAgent[k].id === r.agent.id) chatAgent[k] = agentById(r.agent.id) || r.agent; });
+          if (agv) agentPage(agentById(r.agent.id) || r.agent);
+          agentPaint(); renderSessions();
+          toast(isNew ? r.agent.name + " is ready." : "Saved.");
+        });
+      }).catch(function () { err.textContent = "Could not save the agent."; ok.disabled = false; });
+    }
+    document.addEventListener("keydown", onKey, true);
+    nameIn.addEventListener("input", paint);
+    xb.addEventListener("click", close); no.addEventListener("click", close); ok.addEventListener("click", save);
+    back.addEventListener("mousedown", function (e) { if (e.target === back) close(); });
+    paint();
+    setTimeout(function () { nameIn.focus(); if (copy) nameIn.select(); }, 30);
+  }
+  function agentDelete(a) {
+    askConfirm({ title: "Delete " + a.name + "?", text: "The agent is removed. Its chats stay, as normal chats.", ok: "Delete", danger: true }).then(function (yes) {
+      if (!yes) return;
+      api.agent_delete(a.id).then(function (r) {
+        if (!r || !r.ok) { toast("Could not delete this agent."); return; }
+        Object.keys(chatAgent).forEach(function (k) { if (chatAgent[k] && chatAgent[k].id === a.id) delete chatAgent[k]; });
+        agentsLoad().then(function () { if (agv) agentsHome(); agentPaint(); renderSessions(); toast(a.name + " was deleted."); });
+      });
+    });
+  }
+  function agentStart(a, text) {
+    agentsClose(true);
+    return newChat().then(function () {
+      var sid = currentId; if (!sid) return;
+      return api.agent_bind(sid, a.id).then(function (r) {
+        if (!r || !r.ok) { toast("Could not start a chat with " + a.name + "."); return; }
+        chatAgent[sid] = a;
+        var m = MODES.filter(function (x) { return x.id === a.model; })[0];
+        if (m && !window.atlasCloud && currentId === sid) { setMode(m); keepMode(sid, m.id); }
+        if (currentId !== sid) return;
+        freshStart(); agentPaint();
+        if (text) putInInput(text);
+      });
+    });
+  }
+  function agentPaint() { // this chat's agent: name in the message box, its own welcome and ideas while the chat is empty
+    var a = agentFor(currentId), main = $("main");
+    main.classList.toggle("agent-chat", !!a);
+    var chip = $("agentChip");
+    if (!chip) {
+      chip = agEl("button"); chip.id = "agentChip"; chip.type = "button";
+      chip.addEventListener("click", function () { var x = agentFor(currentId); if (x) agentsOpen(x.id); });
+      var tools = document.querySelector("#composer .cmp-tools .mode-pick:not(.att-pick)");
+      if (tools) tools.parentNode.insertBefore(chip, tools);
+    }
+    chip.hidden = !a; chip.textContent = "";
+    if (a) { chip.appendChild(agentAvatar(a, "xs")); chip.appendChild(agEl("span", "", a.name)); chip.title = a.name + " agent: see what it does"; }
+    var hello = $("agentHello");
+    if (!hello) { hello = agEl("div"); hello.id = "agentHello"; var w = $("welcome"); if (w) w.appendChild(hello); }
+    hello.textContent = "";
+    var chips = $("agentChips");
+    if (!chips) {
+      chips = agEl("div"); chips.id = "agentChips"; chips.setAttribute("role", "group"); chips.setAttribute("aria-label", "Ideas");
+      var sc = $("startChips"); if (sc) sc.parentNode.insertBefore(chips, sc.nextSibling);
+    }
+    chips.textContent = "";
+    paintPlaceholder();
+    if (!a) return;
+    hello.style.setProperty("--ag", a.color || "#7c8cff"); hello.style.setProperty("--ag2", a.color2 || a.color || "#c86bff");
+    hello.appendChild(agentAvatar(a, "xl"));
+    hello.appendChild(agEl("h1", "ag-hname-c", a.name));
+    hello.appendChild(agEl("p", "ag-hdesc", a.desc || "Your own agent."));
+    (a.starters || []).forEach(function (t) {
+      var b = agEl("button", "start-chip ag-idea", t.trim()); b.type = "button"; b.title = t.trim();
+      b.addEventListener("click", function () { putInInput(t); });
+      chips.appendChild(b);
+    });
+  }
+  window.atlasAgents = { toggle: function () { if (agv && !agv.querySelector(".ag-back")) agentsClose(); else agentsOpen(); } };
+  document.addEventListener("keydown", function (e) {
+    if (!agv || e.key !== "Escape" || document.querySelector(".modal-back")) return;
+    e.preventDefault(); e.stopPropagation(); // Esc closes the agents page first; it must not stop a running answer
+    if (agv.querySelector(".ag-back")) agentsHome(); else agentsClose();
+  }, true);
   var searchBtn = $("searchChat");
   if (searchBtn) searchBtn.addEventListener("click", function () { if (!api) { toast("One moment, still loading."); return; } histOpen(); });
   document.addEventListener("keydown", function (e) { /* Ctrl+K: search your chats */
@@ -1380,18 +2025,47 @@
   /* A saved message. The internal [Who] tag is dropped; [App] = an error Atlas showed, [Note] = "Stopped." */
   function showStored(m) {
     var raw = m.text || "";
-    if (m.role === "user") { addBubble("user", raw); return; }
+    if (m.role === "user") {
+      var pm = /\s*\[(\d+) picture\(s\)(?::\s*([^\]]*))?\]\s*$/.exec(raw);   // pictures you sent: show them, not a tag
+      if (!pm) { addBubble("user", raw); return; }
+      var ub = addBubble("user", raw.slice(0, pm.index)), names = (pm[2] || "").split("|").filter(Boolean), first = ub.firstChild;
+      if (names.length && api && api.chat_picture) names.forEach(function (n) {
+        var im = document.createElement("img"); im.alt = "Sent picture"; ub.insertBefore(im, first);
+        api.chat_picture(n).then(function (r) { if (r && r.url) im.src = r.url; else im.remove(); }).catch(function () { im.remove(); });
+      });
+      else { var c = document.createElement("span"); c.className = "u-file"; c.textContent = pm[1] + (pm[1] === "1" ? " picture" : " pictures"); ub.appendChild(c); }
+      return;
+    }
     var tag = (/^\[([A-Za-z]+)\]\s?/.exec(raw) || [])[1];
     addBubble("assistant", raw.replace(/^\[[A-Za-z]+\]\s?/, ""), tag === "App" ? "error" : tag === "Note" ? "note" : null);
+  }
+  /* A long chat: the older messages are drawn in small batches above, so opening never freezes the window
+     and what you are looking at does not move. */
+  function olderIn(id, older) {
+    var end = older.length;
+    (function step() {
+      if (currentId !== id) return;
+      var from = Math.max(0, end - 40), live = messagesEl, box = document.createElement("div");
+      messagesEl = box;
+      try { older.slice(from, end).forEach(showStored); } finally { messagesEl = live; }
+      var h = live.scrollHeight, frag = document.createDocumentFragment();
+      while (box.firstChild) frag.appendChild(box.firstChild);
+      live.insertBefore(frag, live.firstChild);
+      live.scrollTop += live.scrollHeight - h;
+      end = from;
+      if (end > 0) setTimeout(step, 16); else workRestore(id);
+    })();
   }
   /* Open a chat. If it is still working (maybe started before you switched away), its live state comes back:
      text so far, step lines and the running timer. The work of the chat you leave keeps going. */
   function openSession(id) {
-    histClose(true);
+    histClose(true); agentsClose(true);
     if (view) view.detach();
     currentId = id;
     modeFor(id);
+    trayKey = ""; trayPaint(null); setTimeout(trayPoll, 0);
     sideSwitch(id);
+    agentPaint();
     messagesEl.textContent = "";
     messagesEl.classList.add("loading"); // no front-page flash while the chat loads
     stick = true;
@@ -1399,8 +2073,9 @@
     return api.open_chat(id).then(function (data) {
       if (currentId !== id) return;
       if (!data || data.error) { addBubble("assistant", "This chat could not be opened.", "error"); return; }
-      (data.messages || []).forEach(showStored);
-      workRestore(id);
+      var all = data.messages || [], cut = Math.max(0, all.length - 40);
+      all.slice(cut).forEach(showStored); // what you see first is drawn at once
+      if (cut) olderIn(id, all.slice(0, cut)); else workRestore(id);
       if (data.run) attachRun(id, data.run).start(); else setRunning(id, false);
       qPaint();
       scrollDown(true);
@@ -1796,11 +2471,14 @@
     focusInput();
   }
   function newChat() {
-    histClose(true);
+    histClose(true); agentsClose(true);
     return api.new_session().then(function (id) {
       if (!id) throw new Error("no id");
       if (view) view.detach();
       currentId = id;
+      delete chatAgent[id];   // a brand-new chat belongs to no agent (until one is picked for it)
+      agentPaint();
+      if (window.trayPaintNull) window.trayPaintNull();
       messagesEl.textContent = "";
       messagesEl.classList.remove("loading");
       stick = true;
@@ -1970,38 +2648,150 @@
     });
     row.appendChild(b); messagesEl.appendChild(row);
   }
-  /* ---------- a model working, shown like Hermes: tight rows while it works, folded into "Worked for 45s" after ---------- */
-  var OWN_VERB = { Write: ["Writing", "Wrote"], Edit: ["Editing", "Edited"], MultiEdit: ["Editing", "Edited"], Read: ["Reading", "Read"], read_file: ["Reading", "Read"],
-    Bash: ["Running command", "Ran command"], PowerShell: ["Running command", "Ran command"], run_powershell: ["Running command", "Ran command"],
-    WebSearch: ["Searching the web", "Searched the web"], WebFetch: ["Reading page", "Read page"], Grep: ["Searching files", "Searched files"], Glob: ["Searching files", "Searched files"],
+  /* ---------- a model working, shown like Hermes but tidier: steps between two things it SAYS fold into one line
+     ("Explored 3 files, ran 6 commands, edited index.html"); the open group shows its steps live ---------- */
+  var OWN_VERB = { Write: ["Writing", "Wrote"], Edit: ["Editing", "Edited"], MultiEdit: ["Editing", "Edited"], NotebookEdit: ["Editing", "Edited"], Read: ["Reading", "Read"], read_file: ["Reading", "Read"],
+    Bash: ["Running", "Ran"], PowerShell: ["Running", "Ran"], run_powershell: ["Running", "Ran"],
+    WebSearch: ["Searching the web", "Searched the web"], WebFetch: ["Reading", "Read"], Grep: ["Searching", "Searched"], Glob: ["Finding files", "Found files"], LS: ["Listing", "Listed"], list_files: ["Listing", "Listed"],
     Skill: ["Loading skill", "Loaded skill"], open_preview: ["Opening preview", "Opened preview"], Task: ["Delegating", "Delegated"], Agent: ["Delegating", "Delegated"] };
+  var CAT = {   // [present, past, singular noun, plural noun]
+    explore: ["Exploring", "Explored", "file", "files"], search: ["Searching", "Searched", "search", "searches"], web: ["Reading", "Read", "page", "pages"],
+    edit: ["Editing", "Edited", "file", "files"], run: ["Running", "Ran", "command", "commands"], preview: ["Opening", "Opened", "the preview", "the preview"],
+    shot: ["Looking at", "Looked at", "the Atlas window", "the Atlas window"], helper: ["Asking", "Asked", "the local helper", "the local helper"],
+    skill: ["Loading", "Loaded", "a skill", "skills"], look: ["Looking at", "Looked at", "picture", "pictures"], other: ["Using", "Used", "tool", "tools"] };
+  var CAT_ORDER = ["explore", "look", "search", "web", "edit", "run", "helper", "preview", "shot", "skill", "other"];
   function fmtDur(s) { return s < 60 ? s + "s" : Math.floor(s / 60) + "m " + (s % 60) + "s"; }
+  function baseName(p) { return String(p || "").replace(/^["']|["']$/g, "").split(/[\\\/]/).pop(); }
+  /* `cd C:/x && grep -n "h1" index.html | head -5` -> `grep -n "h1" index.html` (display only; the full command stays in the row) */
+  function shortCmd(raw) {
+    var s = String(raw || "").trim(), segs = [], buf = "", qt = "";
+    var hd = /<<-?\s*['"]?(\w+)['"]?/.exec(s);   // a script written inline (heredoc): drop its body, keep what runs it
+    if (hd) {
+      var ls = s.split("\n"), keep = [], skip = false;
+      ls.forEach(function (l) { if (skip) { if (l.trim() === hd[1]) skip = false; return; } keep.push(l); if (/<<-?\s*['"]?\w+['"]?/.test(l)) skip = true; });
+      s = keep.join("\n");
+    }
+    if (/^(python|python3|py|node)(\.exe)?["']?\s+-c\s/i.test(s.replace(/^.*[\\\/]/, "")) && s.indexOf("\n") > 0) s = s.split("\n")[0] + " …";
+    for (var i = 0; i < s.length; i++) {
+      var ch = s.charAt(i);
+      if (qt) { buf += ch; if (ch === qt && s.charAt(i - 1) !== "\\") qt = ""; continue; }
+      if (ch === '"' || ch === "'") { qt = ch; buf += ch; continue; }
+      if (s.substr(i, 2) === "&&" || s.substr(i, 2) === "||") { segs.push(buf); buf = ""; i++; continue; }
+      if (ch === ";" || ch === "\n") { segs.push(buf); buf = ""; continue; }
+      buf += ch;
+    }
+    segs.push(buf);
+    var SILENT = /^(cd|pushd|popd|export|set|unset|source|\.|true|false|:|Set-Location|\$ErrorActionPreference\b.*|\$[A-Za-z_]\w*\s*=.*)$/i;
+    var real = segs.map(function (g) {
+      g = g.trim().replace(/^\$\s+/, "").replace(/\s*\|\s*(head|tail|wc|sort|uniq|Select-Object|Out-Null|out-string)\b.*$/i, "").replace(/\s+\d?>&?\d?\s*(\/dev\/null|\$null|nul)\b/gi, "").replace(/\s+2>&1/g, "").trim();
+      return g;
+    }).filter(function (g) {
+      if (!g) return false;
+      var head = g.split(/\s+/)[0];
+      if (SILENT.test(head) || SILENT.test(g) || /^[A-Za-z_]\w*=("[^"]*"|'[^']*'|\S*)$/.test(g)) return false;   // also a line that only sets a variable
+      if (/^echo\b/i.test(g) && /-{2,}|exit=|\$\?|PIPESTATUS/.test(g)) return false;
+      return true;
+    });
+    if (real.length > 1) { var runs = real.filter(function (g) { return !/^cat\s*>.*<</.test(g); }); if (runs.length) real = runs; }   // writing the script is setup; running it is the command
+    if (!real.length) real = [s];
+    var urls = [], first = real[0].replace(/[a-z]+:\/\/[^\s"']+/gi, function (u) { urls.push(u.replace(/^https?:\/\/(www\.)?/i, "").split(/[\/?#]/)[0]); return "\u0001" + (urls.length - 1) + "\u0001"; });
+    first = first.replace(/(["'])(?:[A-Za-z]:|\/[a-zA-Z](?=\/))[\\\/]+(?:[^"'\\\/\n]+[\\\/]+)+([^"'\\\/\n]+)\1/g, function (m, q, name) { return name; })   // "C:\some dir\file" -> file
+      .replace(/(?:[A-Za-z]:|\/[a-zA-Z](?=\/))[\\\/]+(?:[^\s"'\\\/]+[\\\/]+)+([^\s"'\\\/]+)/g, function (m, name) { return name; });   // C:/x/y/file or /c/x/file -> file   // long paths -> file names
+    first = first.replace(/\u0001(\d+)\u0001/g, function (m, i) { return urls[+i]; });   // web addresses: just the site
+    first = first.replace(/^(?:\S*[\\\/])?(python|python3|py|node|npm|npx|git|pip)(?:\.exe)?\b/i, "$1");
+    if (first.length > 90) first = first.slice(0, 88) + "…";
+    return first + (real.length > 1 ? "  +" + (real.length - 1) : "");
+  }
+  function stepInfo(own) {   // what a step is, in plain words: category, row label, row hint
+    var name = String(own[0] || ""), arg = String(own[1] || ""), full = String(own[2] || own[1] || "");
+    if (/open_preview\.py/.test(full)) return { cat: "preview", label: ["Opening the preview", "Opened the preview"], hint: baseName((full.match(/open_preview\.py["']?\s+["']?([^"']+)/) || [])[1] || "") };
+    if (/aura_shot\.py/.test(full)) return { cat: "shot", label: ["Looking at the Atlas window", "Looked at the Atlas window"], hint: "" };
+    if (/do\.bat\b/i.test(full)) return { cat: "helper", label: ["Asking the local helper", "Asked the local helper"], hint: ((full.match(/do\.bat["']?\s+"([^"]+)"/i) || [])[1] || "").slice(0, 90) };
+    var verb = OWN_VERB[name], cat = "other", hint = arg;
+    if (/^(Bash|PowerShell|run_powershell)$/.test(name)) { cat = "run"; hint = shortCmd(full); }
+    else if (/^(Write|Edit|MultiEdit|NotebookEdit)$/.test(name)) cat = "edit";
+    else if (/^(Read|read_file)$/.test(name) && /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(arg)) { cat = "look"; verb = ["Looking at", "Looked at"]; }
+    else if (/^(Read|read_file|Glob|Grep|LS|list_files)$/.test(name)) cat = "explore";
+    else if (name === "WebSearch") cat = "search";
+    else if (name === "WebFetch") { cat = "web"; hint = String(arg).replace(/^https?:\/\/(www\.)?/, "").split(/[\/?#]/)[0]; }
+    else if (name === "Skill") cat = "skill";
+    if (!verb) { var nice = name.replace(/^mcp__.*__/, "").replace(/_/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2"); nice = nice.charAt(0).toUpperCase() + nice.slice(1); verb = [nice, nice]; }
+    return { cat: cat, label: verb, hint: hint };
+  }
   function workFold() {
     var root = document.createElement("div"); root.className = "hw live";
     var head = document.createElement("button"); head.type = "button"; head.className = "hw-head"; head.hidden = true;
     var body = document.createElement("div"); body.className = "hw-body";
     root.appendChild(head); root.appendChild(body);
     head.addEventListener("click", function () { body.hidden = !body.hidden; root.classList.toggle("open", !body.hidden); });
-    var items = [], live = null, timer = 0;
+    var items = [], live = null, timer = 0, grp = null;
     function span(cls, text) { var e = document.createElement("span"); e.className = cls; e.textContent = text || ""; return e; }
+    function group() {   // the steps since the model last said something
+      if (grp) return grp;
+      var d = document.createElement("details"); d.className = "hw-grp"; d.open = true;
+      var sm = document.createElement("summary"); sm.className = "hw-line hw-gsum";
+      sm.appendChild(span("hw-l", "")); sm.appendChild(span("hw-h", "")); d.appendChild(sm);
+      var gb = document.createElement("div"); gb.className = "hw-gbody"; d.appendChild(gb);
+      body.appendChild(d);
+      grp = { el: d, body: gb, its: [] };
+      return grp;
+    }
+    function gsum(g, liveNow) {   // "Thought for 12s, explored 3 files, ran 6 commands"
+      var think = 0, thinks = 0, by = {}, last = null;
+      g.its.forEach(function (it) {
+        if (it.k === "think") { thinks++; think += it.secs || 0; return; }
+        if (!it.info) return;
+        (by[it.info.cat] = by[it.info.cat] || []).push(it); last = it.info.cat;
+      });
+      var parts = [];
+      if (thinks) parts.push(think >= 2 ? "Thought for " + fmtDur(think) : "Thought");
+      CAT_ORDER.forEach(function (c) {
+        var list = by[c]; if (!list) return;
+        var w = CAT[c], pres = liveNow && c === last, verb = pres ? w[0] : w[1], n = list.length;
+        if (c === "edit" || c === "explore" || c === "look") {   // the same file twice counts once
+          var seen = {}; list = list.filter(function (it) { var k = baseName(it.info.hint) || Math.random(); if (seen[k]) return false; seen[k] = 1; return true; }); n = list.length;
+        }
+        if (c === "preview" || c === "shot" || c === "helper") { parts.push(verb + " " + w[2] + (n > 1 && c === "helper" ? " " + n + " times" : "")); return; }
+        if (n === 1 && c !== "other" && list[0].info.hint) { parts.push(verb + " " + (c === "search" ? "\u201c" + list[0].info.hint + "\u201d" : c === "run" ? list[0].info.hint : baseName(list[0].info.hint))); return; }
+        parts.push(verb + " " + n + " " + (n === 1 ? w[2] : w[3]));
+      });
+      return parts.map(function (p, i) { return i ? p.charAt(0).toLowerCase() + p.slice(1) : p; }).join(", ");
+    }
+    function paintGroup(liveNow) {
+      if (!grp) return;
+      var l = grp.el.querySelector(".hw-gsum .hw-l"); l.textContent = gsum(grp, liveNow);
+      grp.el.classList.toggle("live", !!liveNow);
+    }
+    function closeGroup() {
+      if (!grp) return;
+      var g = grp; grp = null;
+      if (g.its.length <= 1) {   // a lone step needs no group around it
+        while (g.body.firstChild) g.el.parentNode.insertBefore(g.body.firstChild, g.el);
+        g.el.remove(); return;
+      }
+      g.el.open = false;
+      g.el.querySelector(".hw-gsum .hw-l").textContent = gsum(g, false);
+      g.el.classList.remove("live");
+    }
     function row(cls, label, hint, text, code) {
       var d = document.createElement(text ? "details" : "div"); d.className = "hw-row " + cls;
       var sm = document.createElement(text ? "summary" : "div"); sm.className = "hw-line";
       sm.appendChild(span("hw-l", label)); sm.appendChild(span("hw-h", hint)); sm.appendChild(span("hw-t", ""));
       d.appendChild(sm);
       if (text) { var b = document.createElement(code ? "pre" : "div"); b.className = code ? "hw-code" : "hw-text"; b.textContent = text; d.appendChild(b); }
-      body.appendChild(d); return d;
+      group().body.appendChild(d); return d;
     }
     function q(el, c) { return el.querySelector("." + c); }
     function snippet(t) { return String(t || "").replace(/[*#`]/g, "").replace(/\s+/g, " ").trim().slice(0, 220); }
     function end() {
       if (!live) return;
-      var it = live.it, s = live.t0 ? Math.round((Date.now() - live.t0) / 1000) : 0; it.secs = s;
+      var it = live.it, s = live.t0 ? Math.round((Date.now() - live.t0) / 1000) : (it.secs || 0); it.secs = s;
       live.el.classList.remove("live");
-      if (it.k === "think") q(live.el, "hw-l").textContent = !live.t0 ? "Thought" : s < 2 ? "Thought briefly" : "Thought for " + fmtDur(s);
+      if (it.k === "think") q(live.el, "hw-l").textContent = !s ? "Thought" : s < 2 ? "Thought briefly" : "Thought for " + fmtDur(s);
       else { q(live.el, "hw-l").textContent = live.verb[1]; if (live.el.open) live.el.open = false; }
-      q(live.el, "hw-t").textContent = it.k !== "think" && s ? fmtDur(s) : "";
+      q(live.el, "hw-t").textContent = it.k !== "think" && s && live.t0 ? fmtDur(s) : "";
       clearInterval(timer); live = null;
+      paintGroup(false);
     }
     function begin(el, it, verb, old) {
       live = { el: el, it: it, verb: verb, t0: old ? 0 : Date.now() };
@@ -2010,15 +2800,16 @@
     }
     var api_ = {
       root: root, items: items, end: end,
-      think: function (e, old) {
+      think: function (e, old, secs) {
         if (!live || live.it.k !== "think" || e.first) {
           end();
-          var it = { k: "think", text: "" }; items.push(it);
+          var it = { k: "think", text: "", secs: secs || 0 }; items.push(it); group().its.push(it);
           begin(row("own-think", "Thinking", "", " ", false), it, null, old);
         }
         live.it.text = String(e.text || "");
         q(live.el, "hw-h").textContent = snippet(live.it.text);
         q(live.el, "hw-text").textContent = live.it.text;
+        paintGroup(!old);
       },
       draft: function (e) {
         if (!live || !live.it.draft) {
@@ -2029,24 +2820,23 @@
         q(live.el, "hw-h").textContent = e.name || "";
         var pre = q(live.el, "hw-code"); pre.textContent = e.text || ""; pre.scrollTop = pre.scrollHeight;
       },
-      step: function (own, old) {
+      step: function (own, old, secs) {
         if (live && live.it.draft) { clearInterval(timer); live.el.remove(); live = null; }
         end();
-        var name = String(own[0]), verb = OWN_VERB[name], arg = String(own[1] || "");
-        if (/open_preview\.py/.test(arg)) { verb = ["Opening preview", "Opened preview"]; arg = ""; }
-        if (!verb) { var nice = name.replace(/^mcp__.*__/, "").replace(/_/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2"); nice = nice.charAt(0).toUpperCase() + nice.slice(1); verb = [nice, nice]; }
-        var it = { k: "step", own: own }; items.push(it);
-        var txt = String(own[2] || ""), d = row("own-step", verb[0], arg, txt, true);
-        if (txt && !old && /^(Write|Edit|MultiEdit)$/.test(name)) d.open = true;
-        begin(d, it, verb, old);
+        var info = stepInfo(own);
+        var it = { k: "step", own: own, info: info, secs: secs || 0 }; items.push(it); group().its.push(it);
+        var txt = String(own[2] || ""), d = row("own-step", info.label[0], info.hint, txt, true);
+        if (txt && !old && /^(Write|Edit|MultiEdit)$/.test(String(own[0]))) d.open = true;
+        begin(d, it, info.label, old);
+        paintGroup(!old);
       },
       text: function (t) {
-        end(); items.push({ k: "text", text: t });
+        end(); closeGroup(); items.push({ k: "text", text: t });
         var d = document.createElement("div"); d.className = "hw-say"; renderRich(d, t); body.appendChild(d);
       },
       settle: function (secs) {
         if (live && live.it.draft) { clearInterval(timer); live.el.remove(); live = null; }
-        end();
+        end(); closeGroup();
         root.classList.remove("live"); body.hidden = true; head.hidden = false;
         head.textContent = secs ? "Worked for " + fmtDur(secs) : "Worked";
       }
@@ -2090,13 +2880,9 @@
       var u = users[+k]; if (!u) return;
       var w = workFold();
       (c[k].items || []).forEach(function (it) {
-        if (it.own) w.step(it.own, true); else if (it.k === "think") w.think({ first: true, text: it.text }, true); else w.text(it.text);
+        if (it.own) w.step(it.own, true, it.secs); else if (it.k === "think") w.think({ first: true, text: it.text }, true, it.secs); else w.text(it.text);
       });
       w.settle(c[k].secs);
-      [].forEach.call(w.root.querySelectorAll(".own-think .hw-l"), function (l, i) {
-        var t = (c[k].items || []).filter(function (x) { return x.k === "think"; })[i];
-        if (t && t.secs) l.textContent = t.secs < 2 ? "Thought briefly" : "Thought for " + fmtDur(t.secs);
-      });
       u.after(w.root);
       var n = w.root.nextElementSibling;
       while (n && !(n.classList.contains("msg"))) n = n.nextElementSibling;
@@ -2143,7 +2929,12 @@
       dt.add(it);
     }
     function dtResult(out) { if (dt && out) dt.result(out); }
-    function newBubble() { cur = addBubble("assistant", ""); keepStatusLast(); }
+    var base = "";   // text already in this bubble from earlier blocks
+    function newBubble() {   // a new text block right after the last one (nothing shown in between): same bubble, one paragraph gap
+      var had = cur ? (pending && pending.el === cur ? pending.text : cur._target || cur._raw || "") : "";
+      if (cur && had.trim()) { base = had.replace(/\s+$/, "") + "\n\n"; return; }
+      base = ""; cur = addBubble("assistant", ""); keepStatusLast();
+    }
     var hw = null; // the work of a model shown as itself (thinking, steps, what it said in between)
     function work() {
       if (!hw) {
@@ -2231,7 +3022,7 @@
       else if (e.t === "text") {
         endThink(); st.phase("write");
         if (!cur) newBubble();
-        pending = { el: cur, text: e.text || "" };
+        pending = { el: cur, text: base + (e.text || "") };
         if (!raf) raf = requestAnimationFrame(flush);
       } else if (e.t === "tool" || e.t === "step") { st.phase(e.kind || "work"); chip(e); keepStatusLast(); }
       else if (e.t === "result") dtResult(e.out);
@@ -2291,7 +3082,7 @@
   function qPaint() {
     if (!qBar) {
       qBar = document.createElement("div"); qBar.id = "queueBar"; qBar.setAttribute("aria-live", "polite");
-      $("composerWrap").insertBefore(qBar, $("composer"));
+      $("tray").querySelector(".tr-in").appendChild(qBar);   // waiting messages live in the status tray, with everything else this chat is doing
     }
     qBar.textContent = "";
     queue.forEach(function (q) {
@@ -2307,7 +3098,129 @@
       qBar.appendChild(row);
     });
     qBar.hidden = !qBar.firstChild;
+    trayShow();
   }
+  /* ---------- the status tray: compact, calm, and only redrawn when something really changed ---------- */
+  var trayData = null, trayOpen = {}, traySiteHidden = {}, trayKey = "";
+  var TRAY_IC = {
+    agent: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.5 3.6-5.5 7-5.5s6.2 2 7 5.5"/></svg>',
+    run: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M7 10l3 2.5L7 15M12.5 15H17"/></svg>',
+    page: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>',
+    chev: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>',
+    x: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>'
+  };
+  function trayShow() {
+    var t = $("tray"); if (!t) return;
+    var on = !!($("trayRows").firstChild || (qBar && !qBar.hidden));
+    t.classList.toggle("on", on); t.setAttribute("aria-hidden", on ? "false" : "true");
+    t.hidden = false;
+    $("composerWrap").classList.toggle("has-tray", on);   // the tray and the message box become one card
+  }
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function ring(done, total) {   // a small progress ring: how much of the plan is done
+    var r = 6, c = 2 * Math.PI * r, f = total ? done / total : 0;
+    return '<svg class="tr-ring" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="' + r + '" class="tr-ring-bg"/>' +
+      '<circle cx="8" cy="8" r="' + r + '" class="tr-ring-fg" stroke-dasharray="' + (c * f).toFixed(2) + ' ' + c.toFixed(2) + '" transform="rotate(-90 8 8)"/></svg>';
+  }
+  function rowHead(key, lead, label, meta, opts) {   // one tidy line: [chevron or icon] label ... meta [button]
+    opts = opts || {};
+    var r = el("div", "tr-row" + (opts.cls ? " " + opts.cls : "")); r.dataset.key = key;
+    var lb = el("span", "tr-lead"); lb.innerHTML = lead; r.appendChild(lb);
+    var l = el("span", "tr-l", label); if (opts.title) l.title = opts.title; r.appendChild(l);
+    var m = el("span", "tr-m", meta || ""); r.appendChild(m);
+    if (opts.toggle) {
+      r.classList.add("tg"); r.setAttribute("role", "button"); r.tabIndex = 0; r.setAttribute("aria-expanded", trayOpen[key] ? "true" : "false");
+      var go = function () { trayOpen[key] = !trayOpen[key]; trayKey = ""; trayPaint(trayData); };
+      r.addEventListener("click", go);
+      r.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
+    }
+    return r;
+  }
+  function trayBtn(r, label, fn, icon) {
+    var b = el("button", "tr-btn" + (icon ? " ic" : "")); b.type = "button";
+    if (icon) { b.innerHTML = TRAY_IC[icon]; b.setAttribute("aria-label", label); b.title = label; } else b.textContent = label;
+    b.addEventListener("click", function (e) { e.stopPropagation(); fn(b); }); r.appendChild(b); return b;
+  }
+  function trayView(s) {   // what to show, without the ticking seconds (so the tray is only rebuilt when this changes)
+    if (!s) return null;
+    var todos = s.todos || [], left = todos.filter(function (t) { return t.status !== "completed"; });
+    return {
+      todos: (todos.length && (s.busy || left.length)) ? todos.map(function (t) { return [t.text, t.doing, t.status]; }) : [],
+      agents: (s.agents || []).map(function (a) { return [a.id, a.label, a.done]; }),
+      bg: (s.bg || []).map(function (j) { return [j.id, j.label, j.cmd]; }),
+      site: s.site && traySiteHidden[currentId] !== s.site.path ? [s.site.path, s.site.name, s.site.folder] : null
+    };
+  }
+  function trayTick(s) {   // only the timers change: update their text, touch nothing else
+    var box = $("trayRows"); if (!box || !s) return;
+    (s.bg || []).forEach(function (j) { var m = box.querySelector('[data-key="bg:' + j.id + '"] .tr-m'); if (m) m.textContent = fmtDur(j.secs || 0); });
+    (s.agents || []).forEach(function (a) { var m = box.querySelector('[data-key="ag:' + a.id + '"] .tr-m'); if (m && !a.done) m.textContent = fmtDur(a.secs || 0); });
+  }
+  function trayPaint(s) {
+    var box = $("trayRows"); if (!box) return;
+    trayData = s;
+    var v = trayView(s), key = JSON.stringify([currentId, v, trayOpen]);
+    if (key === trayKey) { trayTick(s); return; }   // nothing new: no flicker
+    trayKey = key; box.textContent = "";
+    if (!v) { trayShow(); return; }
+    var sid = currentId;
+    if (v.todos.length) {   // the plan: current step, a progress ring, click for every step
+      var todos = s.todos, done = todos.filter(function (t) { return t.status === "completed"; }).length;
+      var cur = todos.filter(function (t) { return t.status === "in_progress"; })[0] || todos.filter(function (t) { return t.status !== "completed"; })[0];
+      var open = !!trayOpen["plan:" + sid];
+      var head = rowHead("plan:" + sid, ring(done, todos.length), cur ? (cur.status === "in_progress" ? (cur.doing || cur.text) : cur.text) : "All done",
+        done + "/" + todos.length, { toggle: true, cls: "plan" + (open ? " open" : "") });
+      var ch = el("span", "tr-chev"); ch.innerHTML = TRAY_IC.chev; head.appendChild(ch);
+      box.appendChild(head);
+      if (open) {
+        var ul = el("ul", "tr-list");
+        todos.forEach(function (t) {
+          var li = el("li", "tr-it " + (t.status === "completed" ? "done" : t.status === "in_progress" ? "doing" : "todo"));
+          li.appendChild(el("span", "tr-mk")); li.appendChild(el("span", null, t.status === "in_progress" ? (t.doing || t.text) : t.text));
+          ul.appendChild(li);
+        });
+        box.appendChild(ul);
+      }
+    }
+    function group(kind, list, one, many, rowOf) {   // one line for a kind; open it to see each
+      if (!list.length) return;
+      if (list.length === 1) { box.appendChild(rowOf(list[0])); return; }
+      var gk = kind + ":" + sid, open = !!trayOpen[gk];
+      var h = rowHead(gk, TRAY_IC[kind === "bg" ? "run" : "agent"], list.length + " " + many, "", { toggle: true, cls: "grp" + (open ? " open" : "") });
+      var ch = el("span", "tr-chev"); ch.innerHTML = TRAY_IC.chev; h.appendChild(ch); box.appendChild(h);
+      if (open) { var sub = el("div", "tr-sub"); list.forEach(function (x) { sub.appendChild(rowOf(x)); }); box.appendChild(sub); }
+    }
+    group("ag", s.agents || [], "helper", "helpers working", function (a) {
+      var r = rowHead("ag:" + a.id, TRAY_IC.agent, a.label, a.done ? "Done" : fmtDur(a.secs || 0), { cls: a.done ? "done" : "busy", title: a.label });
+      return r;
+    });
+    group("bg", s.bg || [], "job", "running", function (j) {
+      var r = rowHead("bg:" + j.id, TRAY_IC.run, j.label, fmtDur(j.secs || 0), { cls: "busy", title: j.cmd || j.label });
+      trayBtn(r, "Stop", function (b) {
+        b.disabled = true; b.textContent = "Stopping…";
+        api.bg_stop(sid, j.id).then(function (res) { toast((res && res.status) || "Could not stop that job."); trayKey = ""; trayPoll(); })
+          .catch(function () { b.disabled = false; b.textContent = "Stop"; });
+      });
+      return r;
+    });
+    if (v.site) {   // the page this chat made
+      var r2 = rowHead("site:" + sid, TRAY_IC.page, s.site.title || s.site.folder, s.site.name, { cls: "page", title: s.site.path });
+      trayBtn(r2, "Open", function () {
+        api.open_site(s.site.path).then(function (o) { if (o && o.found) { setPaneOpen(true); ensureBrowserTab(); showSite(o, true); } else toast("That page is not there any more."); }).catch(noop);
+      });
+      trayBtn(r2, "Hide", function () { traySiteHidden[sid] = s.site.path; trayKey = ""; trayPaint(trayData); }, "x");
+      box.appendChild(r2);
+    }
+    trayShow();
+  }
+  var trayAsk = 0;
+  function trayPoll() {
+    if (!api || !api.chat_status || !currentId) return;
+    var sid = currentId, n = ++trayAsk;
+    api.chat_status(sid).then(function (s) { if (n === trayAsk && sid === currentId) trayPaint(s); }).catch(noop);
+  }
+  setInterval(function () { if (!document.hidden) trayPoll(); }, 2000);
+  window.trayPaintNull = function () { trayKey = ""; trayPaint(null); };
   function qAdd(q, s) {
     q.label = qLabel(q.sid, s);
     queue.push(q); qPaint(); qSchedule(1200);
@@ -2329,9 +3242,10 @@
     qHold[q.sid] = Date.now() + 3000; // the next queued message of this chat waits until this one has really started
     if (q.sid === currentId) {
       var ub = addBubble("user", q.shown);
+      var ubFirst = ub.firstChild;   // pictures in the order you added them
       q.images.forEach(function (p) {
         var im = document.createElement("img"); im.src = picUrl(p); im.alt = "Sent picture";
-        ub.insertBefore(im, ub.firstChild);
+        ub.insertBefore(im, ubFirst);
       });
       startWork(q.sid, q.mode, q.text, q.images, q.now);
     } else { // the chat is not on screen: start it quietly (the dot in the chat list shows it works)
@@ -3110,7 +4024,7 @@
   function siteVer(r) { return r ? (r.stamp || r.mtime) : 0; }
   var settleTimer = null;
   var noticeVer = "";
-  function showSite(r, force) {
+  function showSite(r, force, owner) {   // owner: the chat that asked for it ("-" = none; left out = this chat)
     if (force || paneOpen()) ensureBrowserTab();
     if (!force && lastSite && lastSite.path === r.path && siteVer(lastSite) === siteVer(r) && paneOpen()) return;
     if (!force && r.settled === false && api) { // files are still being written: wait until they stop, then show
@@ -3123,7 +4037,8 @@
     var same = lastSite && lastSite.path === r.path;
     if (!same) sitePage = "";
     lastSite = r;
-    if (currentId && api && r.path) api.remember_site(currentId, r.path).catch(noop);
+    var who = owner === undefined || owner === "" ? currentId : owner === "-" ? "" : owner;
+    if (who && api && r.path) api.remember_site(who, r.path).catch(noop);
     if (!force && !paneOpen()) {   // never pop the pane open by itself: just say it is ready (once per change)
       var ver = r.path + "|" + siteVer(r);
       if (ver !== noticeVer) { noticeVer = ver; toast("A website is ready. Open the overview panel to see it."); }
@@ -3383,23 +4298,39 @@
         }
         next();
       }
-      var asked = false;
-      function onRects(e) {
-        var d = e.data || {}; if (d.aura !== "annot-rects" || e.source !== frame.contentWindow) return;
-        window.removeEventListener("message", onRects); if (asked === "done") return; asked = "done";
-        var k = r.width / Math.max(1, d.vw || frame.clientWidth), pad = 28;   // the page may be shown smaller (desktop fit, phone, tablet)
-        var boxes = (d.rects || []).slice(0, 6).map(function (q) {
-          if (!q) return null;
-          var x1 = Math.max(r.left, r.left + (q.x - pad) * k), y1 = Math.max(r.top, r.top + (q.y - pad) * k);
-          var x2 = Math.min(r.right, r.left + (q.x + q.w + pad) * k), y2 = Math.min(r.bottom, r.top + (q.y + q.h + pad) * k);
-          return (x2 - x1 >= 24 && y2 - y1 >= 24) ? [x1, y1, x2 - x1, y2 - y1] : null;
-        }).filter(Boolean);
-        shoot(boxes);
+      function rectOf(k) {   // the page scrolls note k into view and says where it is now
+        return new Promise(function (res) {
+          function on(e) { var d = e.data || {}; if (d.aura !== "annot-rect" || d.k !== k || e.source !== frame.contentWindow) return; window.removeEventListener("message", on); clearTimeout(to); res(d); }
+          var to = setTimeout(function () { window.removeEventListener("message", on); res(null); }, 1200);
+          window.addEventListener("message", on);
+          try { frame.contentWindow.postMessage({ aura: "annot-show", k: k }, "*"); } catch (x) { clearTimeout(to); res(null); }
+        });
       }
-      window.addEventListener("message", onRects);
-      setTimeout(function () {   // let the bar disappear, then take the pictures
-        try { frame.contentWindow.postMessage({ aura: "annot-rects" }, "*"); } catch (x) { /* ignore */ }
-        setTimeout(function () { if (!asked) { asked = "done"; window.removeEventListener("message", onRects); shoot([]); } }, 700);   // the page did not answer: the whole page
+      function boxOf(d) {
+        var q = d && d.rect; if (!q) return null;
+        var k = r.width / Math.max(1, d.vw || frame.clientWidth), pad = 28;   // the page may be shown smaller (desktop fit, phone, tablet)
+        var x1 = Math.max(r.left, r.left + (q.x - pad) * k), y1 = Math.max(r.top, r.top + (q.y - pad) * k);
+        var x2 = Math.min(r.right, r.left + (q.x + q.w + pad) * k), y2 = Math.min(r.bottom, r.top + (q.y + q.h + pad) * k);
+        return (x2 - x1 >= 24 && y2 - y1 >= 24) ? [x1, y1, x2 - x1, y2 - y1] : null;
+      }
+      setTimeout(function () {   // let the bar disappear, then one picture per note, each scrolled into view first
+        if (!api || !api.capture_region) { finish(); return; }
+        var k = 0, n = Math.min(notes.length, 6), got = 0;
+        function next() {
+          if (k >= n) {
+            try { frame.contentWindow.postMessage({ aura: "annot-restore" }, "*"); } catch (x) { /* ignore */ }
+            if (got) { finish(); return; }
+            shoot([]); return;   // nothing could be taken: the whole page
+          }
+          rectOf(k++).then(function (d) {
+            var b = boxOf(d); if (!b) { next(); return; }
+            api.capture_region(b[0], b[1], b[2], b[3], window.innerWidth).then(function (res) {
+              if (res && res.ok) { pics.push({ media_type: res.media_type, data: res.data }); got++; renderThumbs(); }
+              next();
+            }).catch(next);
+          });
+        }
+        next();
       }, 140);
     });
     window.addEventListener("message", function (e) {
@@ -4024,7 +4955,8 @@
   function pollOpen() {
     api.poll_open().then(function (list) {
       if (list && list.length) {   // the assistant was asked to open a page (preview it, show it): it opens in its own Browser tab
-        var u = list[list.length - 1]; uiLog("open request: " + u);
+        var last = list[list.length - 1], u = typeof last === "string" ? last : last.url, owner = typeof last === "string" ? "" : last.chat || "";
+        uiLog("open request: " + u);
         var pm = /^https?:\/\/127\.0\.0\.1:(\d+)\//.exec(u);
         if (pm && +pm[1] > 20000 && api.site_from_url) {   // one of Atlas's own sites: open it as a site (name, Code, Annotate)
           api.site_from_url(u).then(function (r) {
@@ -4032,7 +4964,7 @@
             var ex = tabs.filter(function (t) { return t.kind === "browser" && siteKey(t === activeTab ? curUrl : t.url) === siteKey(u); })[0];
             setPaneOpen(true);
             if (ex) { if (ex !== activeTab) activate(ex); } else if (activeTab && activeTab.kind === "preview") convertTab(activeTab, "browser"); else newTab("browser");
-            showSite(r, true);
+            showSite(r, true, owner);
           }).catch(function () { openInPane(u); });
         } else openInPane(u);
       }
@@ -4726,6 +5658,7 @@
     started = true;
     api = window.pywebview.api;
     var restored = uiRestore();
+    agentsLoad().then(function () { renderSessions(); agentPaint(); paintPlaceholder(); });
     if (api.cloud_only) api.cloud_only().then(function (c) { // this PC has no local helper: Atlas mode only
       if (!c) { restored.then(loadModels); return; }
       window.atlasCloud = true;
@@ -5440,6 +6373,7 @@
   // rail buttons forward to the real controls
   forward("railChat", "sbToggle");
   forward("railNew", "newChat");
+  $("railAgents").addEventListener("click", function () { if (window.atlasAgents) window.atlasAgents.toggle(); });
   forward("railSettings", "settingsBtn");
   $("railLogo").addEventListener("mousedown", function (e) {
     var b = document.querySelector("#sidebar .brand");
