@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Atlas · Agents (cybercore art demo)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+@font-face{font-family:Geist;src:url(../web_hermes/fonts/Geist-Variable.woff2) format("woff2");font-weight:100 900}
+@font-face{font-family:GeistMono;src:url(../web_hermes/fonts/GeistMono-Variable.woff2) format("woff2");font-weight:100 900}
+@font-face{font-family:Oswald;src:url(../web_hermes/fonts/Oswald.ttf) format("truetype");font-weight:200 700}
+:root{
+  --bg:#05060b; --panel:rgba(12,14,24,.72); --row-h:rgba(150,180,255,.06); --line:rgba(160,185,255,.09); --line2:rgba(160,185,255,.16);
+  --hi:#f2f5ff; --text:#d3daee; --mute:#97a2c2; --dim:#5f6a8c; --acc:#5b86ff;
+  --mono:GeistMono,ui-monospace,monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:var(--bg);color:var(--text);font:14px/1.55 Geist,system-ui,sans-serif;display:flex;overflow:hidden;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+svg{display:block}
+
+/* ---------- the artwork behind the page (Hermes paints one big artwork behind everything) ---------- */
+.art-bg{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden}
+.art-bg img{position:absolute;right:-4%;top:-6%;height:118%;width:auto;min-width:62%;object-fit:cover;filter:grayscale(1) contrast(1.15) brightness(.9);opacity:.95}
+.art-bg .tint{position:absolute;inset:0;background:#1b3cff;mix-blend-mode:multiply;opacity:.85}
+.art-bg .shade{position:absolute;inset:0;background:linear-gradient(90deg,var(--bg) 0%,rgba(5,6,11,.97) 36%,rgba(5,6,11,.62) 64%,rgba(5,6,11,.35) 100%),linear-gradient(0deg,var(--bg),transparent 45%)}
+.grain{position:fixed;inset:-60%;z-index:50;pointer-events:none;opacity:.07;mix-blend-mode:overlay;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  animation:grain .8s steps(5) infinite}
+@keyframes grain{20%{transform:translate(-4%,3%)}40%{transform:translate(3%,-2%)}60%{transform:translate(-2%,-4%)}80%{transform:translate(4%,2%)}}
+
+/* ---------- rail ---------- */
+.rail{position:relative;z-index:3;width:52px;flex:none;display:flex;flex-direction:column;align-items:center;gap:4px;padding:14px 0;background:rgba(4,5,10,.85);border-right:1px solid var(--line);backdrop-filter:blur(16px)}
+.rb{width:34px;height:34px;display:grid;place-items:center;border-radius:9px;color:var(--dim)}
+.rb svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.rb:hover{color:var(--hi);background:var(--row-h)}
+.rb.on{color:var(--hi);background:rgba(150,180,255,.09)}
+.rail .sp{flex:1}
+.rail .logo{width:20px;height:20px;margin:4px 0 18px;color:#fff}
+
+/* ---------- page ---------- */
+main{position:relative;z-index:2;flex:1;min-width:0;overflow-y:auto}
+main::-webkit-scrollbar{width:8px}main::-webkit-scrollbar-thumb{background:rgba(150,180,255,.12);border-radius:8px}
+.wrap{max-width:860px;margin:0 auto;padding:46px 32px 80px}
+.view{display:none}.view.on{display:block}
+
+/* orb: grayscale picture + one colour blended over it (Hermes technique) */
+.orb{position:relative;flex:none;width:42px;height:42px;border-radius:50%;overflow:hidden;isolation:isolate;background:#04081c;box-shadow:0 0 0 1px rgba(170,200,255,.16),0 0 16px rgba(80,130,255,.18)}
+.orb img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:url(#duo-ice) contrast(1.08) brightness(1.18);transform:scale(var(--z,1.15));object-position:var(--pos,center)}
+.orb::before{content:"";position:absolute;inset:0;z-index:1;border-radius:50%;background:radial-gradient(circle at 32% 26%,rgba(255,255,255,.22),transparent 45%),radial-gradient(circle,transparent 58%,rgba(2,4,16,.55));pointer-events:none}
+.orb i{display:none}
+.orb::after{content:"";position:absolute;inset:0;z-index:2;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(255,255,255,.10)}
+
+/* home */
+.kicker{font:500 10.5px var(--mono);letter-spacing:.22em;text-transform:uppercase;color:var(--dim)}
+.h1{margin-top:10px;font:500 56px/1 Oswald,sans-serif;letter-spacing:.01em;text-transform:uppercase;color:var(--hi)}
+.lead{margin-top:14px;max-width:440px;color:var(--mute)}
+.head{display:flex;align-items:flex-end;gap:16px}
+.head .sp{flex:1}
+.create{height:36px;padding:0 16px;border-radius:999px;background:var(--hi);color:#05060b;font-weight:600;font-size:13px;display:flex;align-items:center;gap:7px}
+.create svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+.tabs{display:flex;gap:4px;margin:34px 0 18px;border-bottom:1px solid var(--line)}
+.tab{padding:8px 12px;margin-bottom:-1px;font-size:13px;color:var(--mute);border-bottom:2px solid transparent}
+.tab:hover{color:var(--hi)}
+.tab.on{color:var(--hi);border-bottom-color:var(--acc)}
+.search{margin-left:auto;align-self:center;height:30px;width:200px;display:flex;align-items:center;gap:8px;padding:0 10px;border-radius:8px;background:rgba(150,180,255,.04);box-shadow:inset 0 0 0 1px var(--line);color:var(--dim);font-size:12.5px}
+.search svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6}
+.panel{margin-top:18px;border-radius:14px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line);backdrop-filter:blur(18px) saturate(140%);overflow:hidden}
+.ph{display:flex;align-items:center;justify-content:space-between;padding:14px 18px 10px}
+.ph b{font:500 15px Oswald,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:var(--hi)}
+.ph span{font:500 10.5px var(--mono);letter-spacing:.16em;color:var(--dim)}
+.row{display:flex;align-items:center;gap:14px;padding:11px 18px;border-top:1px solid var(--line);cursor:pointer}
+.row:hover{background:var(--row-h)}
+.row .t{flex:1;min-width:0}
+.row .t b{display:block;font-weight:550;color:var(--hi);font-size:14px}
+.row .t small{display:block;color:var(--mute);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .md{font:500 10.5px var(--mono);letter-spacing:.08em;color:var(--dim);white-space:nowrap}
+.row .ch{width:16px;height:16px;color:var(--dim);fill:none;stroke:currentColor;stroke-width:1.6}
+.row.add .plus{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;box-shadow:inset 0 0 0 1px var(--line2);color:var(--mute)}
+.row.add .plus svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}
+
+/* agent page */
+.crumbs{display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--mute)}
+.crumbs a{cursor:pointer}.crumbs a:hover{color:var(--hi)}
+.crumbs i{color:var(--dim);font-style:normal}
+.banner{position:relative;margin-top:18px;height:280px;border-radius:16px;overflow:hidden;box-shadow:inset 0 0 0 1px var(--line)}
+.banner img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 40%;filter:saturate(1.1) contrast(1.05)}
+.banner .tint{display:none}
+.banner .lift{display:none}
+.banner::after{content:"";position:absolute;inset:0;background:linear-gradient(0deg,rgba(5,6,11,.85),transparent 55%),radial-gradient(120% 100% at 50% 40%,transparent 55%,rgba(5,6,11,.6))}
+.banner .orb{position:absolute;left:24px;bottom:-0px;width:72px;height:72px;z-index:2;box-shadow:0 0 0 4px rgba(5,6,11,.9)}
+.title{display:flex;align-items:center;gap:14px;margin-top:22px}
+.title h2{font:500 46px/1 Oswald,sans-serif;text-transform:uppercase;letter-spacing:.01em;color:var(--hi)}
+.badge{font:500 10px var(--mono);letter-spacing:.18em;color:var(--mute);padding:4px 8px;border-radius:6px;box-shadow:inset 0 0 0 1px var(--line2)}
+.desc{margin-top:10px;color:var(--mute);max-width:560px}
+.acts{display:flex;gap:8px;margin-top:20px}
+.btn{height:36px;padding:0 16px;border-radius:999px;font-size:13px;font-weight:600;display:flex;align-items:center;gap:8px}
+.btn.pri{background:var(--hi);color:#05060b}
+.btn.sec{box-shadow:inset 0 0 0 1px var(--line2);color:var(--text)}
+.btn svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.ask{display:flex;align-items:center;gap:12px;padding:12px 18px;border-top:1px solid var(--line);cursor:pointer;color:var(--text)}
+.ask:hover{background:var(--row-h)}
+.ask svg{width:15px;height:15px;fill:none;stroke:var(--dim);stroke-width:1.6}
+.kv{display:flex;align-items:center;justify-content:space-between;padding:12px 18px;border-top:1px solid var(--line)}
+.kv span{color:var(--mute)}
+.kv b{font-weight:500;color:var(--hi)}
+.note{position:fixed;right:14px;bottom:10px;z-index:60;font:500 10px var(--mono);letter-spacing:.14em;color:#4c5676}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <filter id="duo-ice" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values=".33 .33 .33 0 0 .33 .33 .33 0 0 .33 .33 .33 0 0 0 0 0 1 0"/>
+    <feComponentTransfer><feFuncR type="table" tableValues=".01 .06 .42 .93"/><feFuncG type="table" tableValues=".02 .10 .58 .97"/><feFuncB type="table" tableValues=".08 .38 .95 1"/></feComponentTransfer></filter>
+  <filter id="duo-cyan" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values=".33 .33 .33 0 0 .33 .33 .33 0 0 .33 .33 .33 0 0 0 0 0 1 0"/>
+    <feComponentTransfer><feFuncR type="table" tableValues=".0 .03 .30 .88"/><feFuncG type="table" tableValues=".02 .12 .70 1"/><feFuncB type="table" tableValues=".07 .36 .95 1"/></feComponentTransfer></filter>
+  <filter id="duo-lilac" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values=".33 .33 .33 0 0 .33 .33 .33 0 0 .33 .33 .33 0 0 0 0 0 1 0"/>
+    <feComponentTransfer><feFuncR type="table" tableValues=".03 .14 .58 .96"/><feFuncG type="table" tableValues=".02 .08 .50 .94"/><feFuncB type="table" tableValues=".10 .40 .98 1"/></feComponentTransfer></filter>
+</svg>
+<div class="art-bg" id="artBg"><img id="artImg" alt=""><div class="tint"></div><div class="shade"></div></div>
+<div class="grain"></div>
+
+<nav class="rail">
+  <svg class="logo" viewBox="-55 -55 110 110"><path fill="currentColor" d="M0,-50 C3,-9 9,-3 50,0 C9,3 3,9 0,50 C-3,9 -9,3 -50,0 C-9,-3 -3,-9 0,-50Z"/></svg>
+  <button class="rb" title="Chats"><svg viewBox="0 0 24 24"><path d="M4 5.5h16v10.5H9.5L5 20v-4H4z"/></svg></button>
+  <button class="rb" title="New chat"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+  <button class="rb on" title="Agents" data-home><svg viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="3.5"/><path d="M12 4.5V8M9.5 13h.01M14.5 13h.01"/></svg></button>
+  <div class="sp"></div>
+  <button class="rb" title="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg></button>
+</nav>
+
+<main id="main"><div class="wrap">
+  <section class="view on" id="home">
+    <div class="head">
+      <div><div class="kicker">Atlas / Agents</div><div class="h1">Agents</div>
+        <p class="lead">Helpers that are good at one thing. Pick one to start a chat, or make your own.</p></div>
+      <span class="sp"></span>
+      <button class="create"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Create agent</button>
+    </div>
+    <div class="tabs" id="tabs"></div>
+    <div id="panels"></div>
+  </section>
+
+  <section class="view" id="agent">
+    <div class="crumbs"><a data-home>Agents</a><i>/</i><span id="crumb"></span></div>
+    <div class="banner" id="banner"><img alt=""><div class="tint"></div><div class="lift"></div><div class="orb" id="bOrb"><img alt=""><i></i></div></div>
+    <div class="title"><h2 id="aName"></h2><span class="badge">BUILT-IN</span></div>
+    <p class="desc" id="aDesc"></p>
+    <div class="acts">
+      <button class="btn pri"><svg viewBox="0 0 24 24"><path d="M4 5.5h16v10.5H9.5L5 20v-4H4z"/></svg>Chat with agent</button>
+      <button class="btn sec">Make a copy</button>
+    </div>
+    <div class="panel"><div class="ph"><b>Try asking</b><span>03</span></div><div id="asks"></div></div>
+    <div class="panel"><div class="ph"><b>Settings</b></div>
+      <div class="kv"><span>AI model</span><b id="aModel"></b></div>
+      <div class="kv"><span>Instructions</span><b>Built in</b></div>
+    </div>
+  </section>
+</div></main>
+<div class="note">DEMO · PINTEREST IMAGES, PRIVATE PREVIEW ONLY</div>
+
+<script>
+(function(){
+  var M = {cobalt:"#2f5bff", ice:"#8fc4ff", violet:"#7a6cff", cyan:"#4fd2ff", navy:"#1d2f9c", silver:"#b9c6e6", blue:"#4a78ff", lilac:"#a99cff"};
+  var A = [
+    {id:"researcher",n:"Researcher",c:"work",m:"Opus 5.5",p:"eye1.jpg",f:"cyan",pos:"50% 50%",z:1.25,k:M.cyan,d:"Finds answers on the web, checks them against good sources and tells you what is true.",q:["Is intermittent fasting actually healthy?","What changed in the new tax rules?","Compare the two best e-bikes under €2,000"]},
+    {id:"writer",n:"Writer",c:"work",m:"Sonnet 5.5",p:"angel2.jpg",f:"lilac",pos:"50% 62%",z:1.6,k:M.lilac,d:"Writes and polishes emails, messages, posts and texts in the tone you want.",q:["Make this message sound friendlier","Write a short toast for my brother","Shorten this text to 100 words"]},
+    {id:"pc",n:"PC Helper",c:"work",m:"Sonnet 5.5",p:"screen2.jpg",f:"cyan",pos:"48% 40%",z:1.5,k:M.ice,d:"Fixes problems on this PC, tidies files and changes settings for you.",q:["Why is my PC so slow?","Clean up my Downloads folder","Turn on dark mode everywhere"]},
+    {id:"email",n:"Email Assistant",c:"work",m:"Haiku 5.5",p:"phone1.jpg",f:"ice",pos:"40% 45%",z:1.3,k:M.blue,d:"Writes replies, sorts out long threads and finds the right words for hard emails.",q:["Reply politely and say no","Summarise this long thread","Ask for a raise by email"]},
+    {id:"data",n:"Excel & Data",c:"work",m:"Sonnet 5.5",p:"cd4.jpg",f:"ice",pos:"45% 50%",z:1.2,k:M.cobalt,d:"Formulas, tables and charts: explains your data and builds the spreadsheet for you.",q:["Make a budget sheet for me","Explain this formula","Turn this list into a chart"]},
+    {id:"coder",n:"Coder",c:"work",m:"Opus 5.5",p:"screen3.jpg",f:"ice",pos:"50% 45%",z:1.3,k:M.navy,d:"Builds small tools, scripts and websites, and fixes code that does not work.",q:["Write a script that renames my photos","Why does this code crash?","Make a simple timer app"]},
+    {id:"career",n:"CV & Job Helper",c:"work",m:"Sonnet 5.5",p:"eye4.jpg",f:"ice",pos:"55% 55%",z:1.3,k:M.silver,d:"Improves your CV, writes cover letters and gets you ready for interviews.",q:["Improve my CV for a design job","Practise an interview with me","Write a cover letter"]},
+    {id:"tutor",n:"Tutor",c:"learn",m:"Sonnet 5.5",p:"eye2.jpg",f:"ice",pos:"62% 45%",z:1.7,k:M.violet,d:"Explains anything step by step and checks that you really got it.",q:["Explain compound interest simply","Quiz me on world capitals","Help me understand fractions"]},
+    {id:"language",n:"Language Teacher",c:"learn",m:"Sonnet 5.5",p:"eye5.webp",f:"lilac",pos:"55% 45%",z:1.5,k:M.ice,d:"Practise a new language in real conversations, with gentle corrections.",q:["Talk with me in Spanish","Correct my German text","Teach me 10 Japanese words"]},
+    {id:"translator",n:"Translator",c:"learn",m:"Haiku 5.5",p:"eye3.jpg",f:"lilac",pos:"35% 50%",z:1.4,k:M.cyan,d:"Translates text naturally, keeping the tone, not word for word.",q:["Translate this to Dutch","Make it sound natural in English","What does this phrase mean?"]},
+    {id:"planner",n:"Planner",c:"life",m:"Sonnet 5.5",p:"star3.jpg",f:"cyan",pos:"50% 50%",z:1.1,k:M.blue,d:"Turns trips, events and busy weeks into clear, realistic plans.",q:["Plan my week","Plan a cheap weekend in Lisbon","Organise a birthday party"]},
+    {id:"shopper",n:"Shopper",c:"life",m:"Sonnet 5.5",p:"star1.jpg",f:"ice",pos:"50% 50%",z:1.2,k:M.silver,d:"Compares products and prices and tells you which one is worth it.",q:["Which phone should I buy?","Is this deal actually good?","Best headphones under €100"]},
+    {id:"chef",n:"Chef",c:"life",m:"Haiku 5.5",p:"cd5.jpg",f:"ice",pos:"55% 50%",z:1.2,k:M.lilac,d:"Recipes from what is in your fridge, meal plans and step-by-step cooking help.",q:["What can I cook with eggs and rice?","Make a weekly meal plan","A quick vegan dinner"]},
+    {id:"fitness",n:"Fitness Coach",c:"life",m:"Sonnet 5.5",p:"wing2.jpg",f:"cyan",pos:"50% 50%",z:1.3,k:M.cobalt,d:"Workouts that fit your level, time and equipment, and keeps you going.",q:["A 20-minute home workout","Plan for my first 5K","Stretches for a stiff back"]},
+    {id:"money",n:"Money Helper",c:"life",m:"Sonnet 5.5",p:"cd0.jpg",f:"ice",pos:"40% 50%",z:1.25,k:M.navy,d:"Budgets, savings plans and money questions, explained without jargon.",q:["Help me save €200 a month","Explain this bill to me","Should I pay off debt first?"]},
+    {id:"travel",n:"Travel Guide",c:"life",m:"Sonnet 5.5",p:"wing1.jpg",f:"cyan",pos:"50% 50%",z:1.2,k:M.ice,d:"Where to go, what to see and how to get around, with real local tips.",q:["Hidden gems in Tokyo","3 days in Rome on a budget","Best time to visit Norway"]},
+    {id:"gifts",n:"Gift Finder",c:"life",m:"Haiku 5.5",p:"star4.jpg",f:"lilac",pos:"50% 50%",z:1.2,k:M.violet,d:"Thoughtful gift ideas for anyone, for any budget.",q:["Gift for my mum under €50","Something for a gamer friend","Last-minute birthday ideas"]},
+    {id:"social",n:"Social Media",c:"create",m:"Sonnet 5.5",p:"phone6.png",f:"ice",pos:"50% 45%",z:1.3,k:M.cyan,d:"Posts, captions and ideas for Instagram, TikTok, LinkedIn and more.",q:["Captions for my beach photos","A LinkedIn post about my new job","10 TikTok ideas for a bakery"]}
+  ];
+  var CATS=[["all","All"],["work","Work"],["learn","Learn"],["life","Life"],["create","Create"]], LAB={work:"Work",learn:"Learn",life:"Life",create:"Create"};
+  var P="pins/", $=function(i){return document.getElementById(i)};
+  function orb(a,size){var o=document.createElement("div");o.className="orb";o.style.setProperty("--m",a.k);if(size)o.style.width=o.style.height=size+"px";
+    o.innerHTML='<img alt="" src="'+P+a.p+'">';var im=o.firstChild;im.style.filter="url(#duo-"+(a.f||"ice")+") contrast(1.08) brightness(1.18)";o.style.setProperty("--pos",a.pos||"center");o.style.setProperty("--z",a.z||1.15);return o;}
+  var tab="all";
+  function paintTabs(){var t=$("tabs");t.innerHTML="";CATS.forEach(function(c){var b=document.createElement("button");b.className="tab"+(c[0]===tab?" on":"");b.textContent=c[1];
+      b.onclick=function(){tab=c[0];paintTabs();paintPanels();};t.appendChild(b);});
+    var s=document.createElement("div");s.className="search";s.innerHTML='<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>Search agents';t.appendChild(s);}
+  function paintPanels(){var box=$("panels");box.innerHTML="";
+    ["work","learn","life","create"].filter(function(c){return tab==="all"||tab===c}).forEach(function(c){
+      var list=A.filter(function(a){return a.c===c});
+      var p=document.createElement("div");p.className="panel";p.innerHTML='<div class="ph"><b>'+LAB[c]+'</b><span>'+String(list.length).padStart(2,"0")+'</span></div>';
+      list.forEach(function(a){var r=document.createElement("div");r.className="row";r.appendChild(orb(a));
+        r.insertAdjacentHTML("beforeend",'<div class="t"><b>'+a.n+'</b><small>'+a.d+'</small></div><span class="md">'+a.m.toUpperCase()+'</span><svg class="ch" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>');
+        r.onclick=function(){openAgent(a)};p.appendChild(r);});
+      if(c==="create"){var add=document.createElement("div");add.className="row add";add.innerHTML='<span class="plus"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span><div class="t"><b>Create your own</b><small>Give it a name, a picture and what it should do.</small></div>';p.appendChild(add);}
+      box.appendChild(p);});}
+  function setArt(src,col){$("artImg").src=src;document.querySelector(".art-bg .tint").style.background=col;}
+  function openAgent(a){
+    $("crumb").textContent=a.n;$("aName").textContent=a.n;$("aDesc").textContent=a.d;$("aModel").textContent=a.m;
+    var b=$("banner");b.style.setProperty("--m",a.k);b.querySelector("img").src=P+a.p;
+    var bo=$("bOrb");bo.style.setProperty("--m",a.k);var bi=bo.querySelector("img");bi.src=P+a.p;bi.style.filter="url(#duo-"+(a.f||"ice")+") contrast(1.08) brightness(1.18)";bo.style.setProperty("--pos",a.pos||"center");bo.style.setProperty("--z",a.z||1.15);
+    $("asks").innerHTML=a.q.map(function(q){return '<div class="ask"><svg viewBox="0 0 24 24"><path d="M4 5.5h16v10.5H9.5L5 20v-4H4z"/></svg>'+q+'</div>'}).join("");
+    setArt(P+a.p,a.k);show("agent");try{history.replaceState(null,"","#"+a.id)}catch(e){}}
+  function show(v){$("home").classList.toggle("on",v==="home");$("agent").classList.toggle("on",v==="agent");$("main").scrollTop=0;}
+  document.querySelectorAll("[data-home]").forEach(function(e){e.onclick=function(){setArt(P+"angel0.jpg","#1b3cff");show("home");try{history.replaceState(null,"","#")}catch(x){}}});
+  paintTabs();paintPanels();setArt(P+"angel0.jpg","#1b3cff");
+  var h=location.hash.slice(1),f=A.filter(function(a){return a.id===h})[0];if(f)openAgent(f);
+})();
+</script>
+</body>
+</html>

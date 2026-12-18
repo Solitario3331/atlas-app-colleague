@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Atlas · Y2K look (preview)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+@font-face{font-family:Orbitron;src:url(../web_hermes/fonts/Orbitron.woff2) format("woff2");font-weight:400 900}
+@font-face{font-family:Geist;src:url(../web_hermes/fonts/Geist-Variable.woff2) format("woff2");font-weight:100 900}
+@font-face{font-family:GeistMono;src:url(../web_hermes/fonts/GeistMono-Variable.woff2) format("woff2");font-weight:100 900}
+:root{
+  --bg:#05060d; --ink:#e9efff; --dim:#8a93b8; --line:rgba(170,200,255,.14);
+  --chrome:linear-gradient(180deg,#ffffff 0%,#dfe7f5 22%,#7d8aa6 48%,#1b2133 52%,#9fb0cf 70%,#f4f8ff 100%);
+  --holo:linear-gradient(115deg,#7af7ff,#9b8cff 25%,#ff8ce6 50%,#ffe48a 72%,#7af7ff);
+  --aqua:#6fe9ff; --pink:#ff7ce1;
+}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{background:var(--bg);color:var(--ink);font:14px/1.45 Geist,system-ui,sans-serif;display:flex;overflow:hidden}
+
+/* background: deep space + chrome horizon grid + soft holo glows */
+.bg{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden}
+.bg::before{content:"";position:absolute;inset:-20%;background:
+  radial-gradient(40% 35% at 70% 20%,rgba(155,140,255,.22),transparent 70%),
+  radial-gradient(35% 30% at 25% 75%,rgba(111,233,255,.16),transparent 70%),
+  radial-gradient(30% 25% at 85% 85%,rgba(255,124,225,.12),transparent 70%)}
+.grid{position:absolute;left:-50%;right:-50%;bottom:-10%;height:55%;
+  background:
+   linear-gradient(transparent 0 calc(100% - 1px),rgba(111,233,255,.35) 0) 0 0/100% 46px,
+   linear-gradient(90deg,transparent 0 calc(100% - 1px),rgba(111,233,255,.35) 0) 0 0/46px 100%;
+  transform:perspective(420px) rotateX(68deg);transform-origin:50% 0;
+  mask-image:linear-gradient(to top,#000 10%,transparent 85%);-webkit-mask-image:linear-gradient(to top,#000 10%,transparent 85%);
+  animation:run 3.5s linear infinite}
+@keyframes run{to{background-position:0 46px,0 0}}
+.stars{position:absolute;inset:0}
+.spark{position:absolute;color:#fff;font-size:12px;opacity:.0;animation:tw 4s ease-in-out infinite;text-shadow:0 0 8px #bfe9ff}
+@keyframes tw{0%,100%{opacity:0;transform:scale(.6)}50%{opacity:.9;transform:scale(1)}}
+
+/* rail */
+.rail{position:relative;z-index:2;width:64px;flex:none;display:flex;flex-direction:column;align-items:center;gap:10px;padding:14px 0;
+  background:linear-gradient(180deg,rgba(255,255,255,.07),rgba(255,255,255,.02));border-right:1px solid var(--line);backdrop-filter:blur(14px)}
+.logo{width:38px;height:38px;border-radius:50%;margin-bottom:10px;background:var(--chrome);box-shadow:inset 0 -3px 6px rgba(0,0,0,.45),0 0 18px rgba(111,233,255,.35);
+  display:grid;place-items:center;font:900 15px Orbitron;color:#0b1020}
+.rb{width:40px;height:40px;border-radius:12px;border:1px solid transparent;background:none;color:var(--dim);display:grid;place-items:center;cursor:pointer;transition:.2s}
+.rb svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.rb:hover{color:var(--ink);background:rgba(255,255,255,.06)}
+.rb.on{color:#06101c;background:linear-gradient(180deg,#e8fbff,#7fdcf3 55%,#3aa9cc);box-shadow:inset 0 1px 0 #fff,0 0 14px rgba(111,233,255,.5)}
+.rail .sp{flex:1}
+
+/* sidebar */
+.side{position:relative;z-index:2;width:250px;flex:none;padding:16px 12px;border-right:1px solid var(--line);
+  background:rgba(8,10,22,.55);backdrop-filter:blur(14px);display:flex;flex-direction:column;gap:6px}
+.newchat{display:flex;align-items:center;gap:8px;justify-content:center;height:38px;border-radius:999px;border:0;cursor:pointer;
+  font:700 11px Orbitron;letter-spacing:.14em;color:#0a0f1e;background:var(--chrome);
+  box-shadow:inset 0 1px 0 #fff,inset 0 -2px 4px rgba(0,0,0,.35),0 4px 16px rgba(111,233,255,.18);margin-bottom:12px}
+.newchat:hover{filter:brightness(1.08)}
+.lbl{font:500 10px GeistMono,monospace;letter-spacing:.18em;color:var(--dim);text-transform:uppercase;padding:10px 8px 4px}
+.chat{padding:8px 10px;border-radius:10px;color:#c6cde6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;border:1px solid transparent}
+.chat:hover{background:rgba(255,255,255,.05)}
+.chat.on{border-color:rgba(111,233,255,.3);background:linear-gradient(90deg,rgba(111,233,255,.12),rgba(155,140,255,.06));color:#fff}
+
+/* main */
+main{position:relative;z-index:1;flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px}
+.hero{display:flex;flex-direction:column;align-items:center;gap:14px;margin-top:-6vh}
+canvas#globe{width:170px;height:170px;filter:drop-shadow(0 0 22px rgba(111,233,255,.35))}
+.word{font:900 64px/1 Orbitron,sans-serif;letter-spacing:.12em;background:var(--chrome);-webkit-background-clip:text;background-clip:text;color:transparent;
+  filter:drop-shadow(0 2px 0 rgba(255,255,255,.15)) drop-shadow(0 0 18px rgba(111,233,255,.25));position:relative}
+.word::after{content:"ATLAS";position:absolute;inset:0;background:var(--holo);background-size:300% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;
+  mix-blend-mode:overlay;opacity:.75;animation:holo 6s linear infinite}
+@keyframes holo{to{background-position:300% 0}}
+.sub{font:400 12px GeistMono,monospace;letter-spacing:.3em;color:var(--dim);text-transform:uppercase}
+.sub b{color:var(--aqua);font-weight:500}
+
+/* composer: glossy glass capsule with holo rim */
+.comp{position:relative;width:min(720px,100%);margin-top:34px;border-radius:24px;padding:1.5px;background:var(--holo);background-size:300% 100%;animation:holo 8s linear infinite;
+  box-shadow:0 10px 40px rgba(0,0,0,.5),0 0 30px rgba(155,140,255,.18)}
+.comp-in{border-radius:23px;background:linear-gradient(180deg,rgba(22,26,46,.96),rgba(10,12,24,.96));padding:14px 14px 10px 18px;position:relative;overflow:hidden}
+.comp-in::before{content:"";position:absolute;left:0;right:0;top:0;height:45%;background:linear-gradient(180deg,rgba(255,255,255,.07),transparent);pointer-events:none}
+textarea{width:100%;background:none;border:0;outline:0;resize:none;color:var(--ink);font:15px/1.5 Geist,sans-serif;height:48px}
+textarea::placeholder{color:#6f789c}
+.tools{display:flex;align-items:center;gap:8px}
+.pill{height:32px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:rgba(255,255,255,.04);color:#c6cde6;display:flex;align-items:center;gap:7px;
+  font:500 12px Geist;cursor:pointer}
+.pill:hover{border-color:rgba(111,233,255,.4);color:#fff}
+.pill .dot{width:9px;height:9px;border-radius:50%;background:var(--holo);background-size:200%;box-shadow:0 0 8px rgba(255,124,225,.7)}
+.round{width:32px;height:32px;border-radius:50%;padding:0;justify-content:center}
+.round svg,.send svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.tools .sp{flex:1}
+.send{width:38px;height:38px;border-radius:50%;border:0;cursor:pointer;display:grid;place-items:center;color:#06101c;
+  background:radial-gradient(circle at 35% 28%,#fff 0 12%,#a8f3ff 30%,#36b7dc 70%,#1a6e93);box-shadow:inset 0 -3px 6px rgba(0,0,0,.3),0 0 18px rgba(111,233,255,.55);transition:.15s}
+.send:hover{transform:scale(1.07)}
+
+.chips{display:flex;gap:10px;margin-top:18px;flex-wrap:wrap;justify-content:center}
+.chip{padding:8px 14px;border-radius:999px;font:500 12px Geist;color:#cfd6f0;cursor:pointer;border:1px solid rgba(255,255,255,.12);
+  background:linear-gradient(180deg,rgba(255,255,255,.09),rgba(255,255,255,.02));box-shadow:inset 0 1px 0 rgba(255,255,255,.15);transition:.2s}
+.chip:hover{color:#fff;border-color:transparent;background:linear-gradient(#141830,#141830) padding-box,var(--holo) border-box;border:1px solid transparent}
+.chip span{color:var(--pink);margin-right:6px}
+
+.tag{position:fixed;right:14px;bottom:10px;z-index:3;font:500 10px GeistMono;letter-spacing:.15em;color:#5c6588}
+@media (max-width:900px){.side{display:none}.word{font-size:46px}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+</head>
+<body>
+<div class="bg"><div class="stars" id="stars"></div><div class="grid"></div></div>
+
+<nav class="rail" aria-label="Main">
+  <div class="logo">A</div>
+  <button class="rb on" title="Chats"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4z"/></svg></button>
+  <button class="rb" title="New chat"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+  <button class="rb" title="Agents"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="8" ry="3.2"/><path d="M12 4v16"/></svg></button>
+  <div class="sp"></div>
+  <button class="rb" title="Theme"><svg viewBox="0 0 24 24"><path d="M20 14A8 8 0 1 1 10 4a6 6 0 0 0 10 10z"/></svg></button>
+  <button class="rb" title="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg></button>
+</nav>
+
+<aside class="side">
+  <button class="newchat">✦ NEW CHAT</button>
+  <div class="lbl">Today</div>
+  <div class="chat on">Plan a weekend in Lisbon</div>
+  <div class="chat">Fix my printer queue</div>
+  <div class="chat">Birthday message for mum</div>
+  <div class="lbl">This week</div>
+  <div class="chat">Compare two laptops</div>
+  <div class="chat">Explain compound interest</div>
+  <div class="chat">Weekly meal plan</div>
+</aside>
+
+<main>
+  <div class="hero">
+    <canvas id="globe" width="340" height="340" aria-hidden="true"></canvas>
+    <div class="word" aria-label="Atlas">ATLAS</div>
+    <div class="sub">online <b>✦</b> ready when you are</div>
+  </div>
+
+  <div class="comp">
+    <div class="comp-in">
+      <textarea id="inp" placeholder="Message Atlas…"></textarea>
+      <div class="tools">
+        <button class="pill round" title="Attach"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+        <button class="pill"><i class="dot"></i>Sonnet 5.5</button>
+        <div class="sp"></div>
+        <button class="send" title="Send"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+      </div>
+    </div>
+  </div>
+
+  <div class="chips">
+    <div class="chip"><span>✦</span>Plan my week</div>
+    <div class="chip"><span>✦</span>Help me pick a movie</div>
+    <div class="chip"><span>✦</span>Clean up my Downloads</div>
+  </div>
+</main>
+<div class="tag">ATLAS · Y2K PREVIEW</div>
+
+<script>
+// twinkling sparkles
+(function(){var s=document.getElementById("stars");for(var i=0;i<26;i++){var e=document.createElement("span");e.className="spark";e.textContent=i%3?"·":"✦";
+ e.style.left=Math.random()*100+"%";e.style.top=Math.random()*60+"%";e.style.animationDelay=(Math.random()*4)+"s";e.style.fontSize=(i%3?14:10+Math.random()*8)+"px";s.appendChild(e);}})();
+
+// spinning chrome wireframe globe with a holo ring
+(function(){var c=document.getElementById("globe"),x=c.getContext("2d"),W=340,R=118,t=0;
+ var still=matchMedia("(prefers-reduced-motion:reduce)").matches;
+ function draw(){x.clearRect(0,0,W,W);x.save();x.translate(W/2,W/2);
+  var g=x.createRadialGradient(-40,-50,10,0,0,R+10);g.addColorStop(0,"rgba(255,255,255,.22)");g.addColorStop(.6,"rgba(111,233,255,.06)");g.addColorStop(1,"rgba(155,140,255,.0)");
+  x.fillStyle=g;x.beginPath();x.arc(0,0,R,0,7);x.fill();
+  x.lineWidth=1.2;
+  for(var i=0;i<12;i++){var a=(i/12)*Math.PI+t;var rx=Math.abs(Math.cos(a))*R;var front=Math.sin(a)>0;
+   x.strokeStyle=front?"rgba(200,240,255,.75)":"rgba(130,160,220,.22)";x.beginPath();x.ellipse(0,0,rx,R,0,0,7);x.stroke();}
+  for(var j=1;j<6;j++){var y=-R+j*(2*R/6),r=Math.sqrt(R*R-y*y);x.strokeStyle="rgba(200,240,255,.45)";x.beginPath();x.ellipse(0,y,r,r*.16,0,0,7);x.stroke();}
+  x.strokeStyle="rgba(255,255,255,.9)";x.lineWidth=1.6;x.beginPath();x.arc(0,0,R,0,7);x.stroke();
+  // holo ring
+  x.rotate(-.35);var hg=x.createLinearGradient(-R*1.5,0,R*1.5,0);
+  ["#7af7ff","#9b8cff","#ff8ce6","#ffe48a","#7af7ff"].forEach(function(col,k){hg.addColorStop(k/4,col)});
+  x.strokeStyle=hg;x.lineWidth=3;x.globalAlpha=.9;x.beginPath();x.ellipse(0,0,R*1.38,R*.32,0,Math.PI*1.02,Math.PI*1.98+.0);x.stroke();
+  x.beginPath();x.ellipse(0,0,R*1.38,R*.32,0,-.02,Math.PI+.02);x.stroke();
+  // sparkle on the ring
+  var sa=t*1.6,sx=Math.cos(sa)*R*1.38,sy=Math.sin(sa)*R*.32;x.globalAlpha=1;x.fillStyle="#fff";x.shadowColor="#bff3ff";x.shadowBlur=14;
+  x.beginPath();x.arc(sx,sy,3.2,0,7);x.fill();x.restore();
+  t+=.004;if(!still)requestAnimationFrame(draw);}
+ draw();})();
+
+// rotating ideas in the box
+(function(){var ideas=["Plan a cheap weekend trip…","Help me write a birthday message…","What should I cook tonight?","Explain this bill to me…"],i=0,el=document.getElementById("inp");
+ setInterval(function(){if(!el.value&&document.activeElement!==el){i=(i+1)%ideas.length;el.placeholder=ideas[i];}},3500);})();
+</script>
+</body>
+</html>

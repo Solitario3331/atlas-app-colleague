@@ -155,6 +155,9 @@ kbd { font-family: var(--mono); font-size: 10.5px; line-height: 1; color: var(--
 .rail-btn:hover { color: var(--hi); background: var(--hover); }
 .rail-btn.on { color: var(--hi); background: var(--sel); }
 .rail-btn.on::before { content: ""; position: absolute; left: -6px; top: 9px; bottom: 9px; width: 2px; border-radius: 2px; background: var(--acc); }
+body.ag-open #railChat.on { color: var(--dim); background: none; }
+body.ag-open #railChat.on::before { display: none; }
+body.ag-open #railChat.on:hover { color: var(--hi); background: var(--hover); }
 .rail-gap { flex: 1; }
 /* theme button: sun while dark (click = light), moon while light */
 #railTheme .i-moon { display: none; }
@@ -1675,6 +1678,25 @@ body.cloud-only #pills, body.cloud-only #pillHint { display: none !important; }
 .pv-page:hover { color: var(--text, var(--hi)); }
 .pv-page.on { color: var(--text, var(--hi)); border-bottom-color: var(--acc); }
 .pv-page:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+.pv-pg { position: relative; flex: none; display: flex; align-items: center; }
+/* room for the x is always kept, so nothing moves when it appears (no jump = smooth) */
+#preview .pv-pg .pv-page { padding-right: 26px; }
+.pv-pg .pv-x { position: absolute; right: 4px; top: 50%; width: 18px; height: 18px; margin-top: -10px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 5px;
+  background: transparent; color: var(--dim); cursor: pointer; opacity: 0; transform: scale(.8);
+  transition: opacity .14s cubic-bezier(.2,.7,.3,1), transform .14s cubic-bezier(.2,.7,.3,1), color .12s ease, background-color .12s ease; }
+.pv-pg .pv-x svg { width: 9px; height: 9px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.pv-pg:hover .pv-x, .pv-pg:focus-within .pv-x { opacity: 1; transform: scale(1); }
+.pv-pg .pv-x:hover, .pv-pg .pv-x:focus-visible { color: var(--danger); background: var(--danger-soft); opacity: 1; }
+/* smooth tab row: soft hover, sliding underline, deleted tab shrinks away */
+#pvPages { position: relative; }
+#pvPages .pv-page { border-bottom-color: transparent !important; border-radius: 6px 6px 0 0; transition: none; }
+#pvPages .pv-page:hover { background: var(--hover); }
+.pv-ind { position: absolute; left: 0; bottom: 0; height: 2px; width: 0; border-radius: 2px; background: var(--acc); pointer-events: none; opacity: 0;
+  transition: transform .18s cubic-bezier(.2,.8,.2,1), width .18s cubic-bezier(.2,.8,.2,1), opacity .12s ease; }
+.pv-pg { transition: width .18s cubic-bezier(.2,.8,.2,1), opacity .12s ease; }
+.pv-pg.gone { width: 0 !important; opacity: 0; overflow: hidden; pointer-events: none; }
+.pv-pg .pv-x { transform: none; transition: opacity .06s linear; }
+@media (prefers-reduced-motion: reduce) { .pv-ind, .pv-pg, .pv-pg .pv-x, #pvPages .pv-page { transition: none; } }
 
 .pv-drop { position: absolute; inset: 8px; border-radius: 10px; z-index: 6; display: none; place-items: center; padding: 24px; border: 2px dashed var(--acc); background: color-mix(in srgb, var(--bg) 86%, transparent); transition: background .15s ease; }
 #preview.drop-on .pv-drop { display: grid; }
@@ -2628,6 +2650,18 @@ summary.hw-line:hover .hw-l { color: var(--hi); }
 #agentsView { --ag-display: "Oswald", var(--font-ui); --ag-signal: "Geist Mono", ui-monospace, monospace;
   position: absolute; left: 0; right: 0; bottom: 0; top: var(--strip); z-index: 40; overflow-y: auto; background: var(--bg); }
 #agentsView:focus { outline: none; }
+/* the big artwork behind the Agents page (like Hermes), dark look only; panels turn to glass so it shows through */
+:root:not(.is-light) #agentsView.has-art {
+  background:
+    linear-gradient(90deg, var(--bg) 0%, color-mix(in srgb, var(--bg) 96%, transparent) 34%, color-mix(in srgb, var(--bg) 58%, transparent) 64%, color-mix(in srgb, var(--bg) 30%, transparent) 100%) fixed,
+    linear-gradient(0deg, var(--bg) 0%, transparent 45%) fixed,
+    var(--ag-art) right -2% top -4% / auto 112% no-repeat fixed,
+    var(--bg); }
+:root:not(.is-light) #agentsView.has-art .ag-panel { background: color-mix(in srgb, var(--panel) 70%, transparent); backdrop-filter: blur(18px) saturate(140%); }
+.ag-banner.pin { -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 55%), linear-gradient(0deg, transparent 0%, #000 60%); -webkit-mask-composite: source-in;
+  mask-image: linear-gradient(90deg, transparent 0%, #000 55%), linear-gradient(0deg, transparent 0%, #000 60%); mask-composite: intersect; }
+.ag-banner.pin::after { display: none; }
+.ag-banner.pin img { right: 0; top: 0; width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; object-fit: cover; opacity: .6; }
 .ag-in { position: relative; max-width: 820px; margin: 0 auto; padding: 40px var(--gutter) 80px; animation: rise .22s var(--ease) both; }
 .ag-title { margin: 0; font-family: "Oswald", var(--font-ui); font-size: 44px; line-height: 1; font-weight: 500; letter-spacing: -.005em; color: var(--hi); }
 .ag-lead { margin: 10px 0 0; max-width: 560px; font-size: 13.5px; line-height: 1.55; color: var(--dim); }
@@ -2675,6 +2709,38 @@ summary.hw-line:hover .hw-l { color: var(--hi); }
 .ag-newav svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .ag-newrow .ag-name { color: var(--mute); }
 .ag-newrow:hover .ag-name { color: var(--hi); }
+/* Agents home: tabs, featured row, two columns of cards per category (hover = instant, no fades) */
+.ag-tabs { display: flex; gap: 2px; width: max-content; max-width: 100%; margin: 24px 0 0; padding: 3px; border-radius: 10px; overflow-x: auto; scrollbar-width: none;
+  background: color-mix(in srgb, var(--panel) 72%, transparent); box-shadow: inset 0 0 0 1px var(--line); }
+.ag-tab { flex: none; height: 28px; padding: 0 13px; border-radius: 7px; font-size: 12.5px; color: var(--dim); }
+.ag-tab:hover { color: var(--hi); }
+.ag-tab.on { color: var(--hi); background: var(--active); }
+.ag-feat { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 22px; }
+.ag-fcard { position: relative; height: 176px; border-radius: 14px; overflow: hidden; text-align: left; color: inherit; background: #05060b; padding: 0;
+  box-shadow: inset 0 0 0 1px var(--line); animation: rise .26s var(--ease) both; }
+.ag-fcard img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .78; }
+.ag-fcard::after { content: ""; position: absolute; inset: 0; background: linear-gradient(0deg, rgba(5,6,11,.94) 0%, rgba(5,6,11,.45) 52%, rgba(5,6,11,.05) 100%); }
+.ag-fcard:hover img { opacity: .95; }
+.ag-fcard:hover { box-shadow: inset 0 0 0 1px var(--line3); }
+.ag-fcard:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.ag-ftxt { position: absolute; left: 14px; right: 14px; bottom: 13px; z-index: 1; display: flex; flex-direction: column; gap: 7px; }
+.ag-fname { display: flex; align-items: center; gap: 9px; }
+.ag-fname b { font-family: "Oswald", var(--font-ui); font-size: 21px; font-weight: 500; line-height: 1; letter-spacing: .005em; color: #fff; }
+.ag-fdesc { font-size: 12px; line-height: 1.4; color: rgba(228,234,250,.8); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ag-tag { margin: -4px 2px 10px; font-size: 12.5px; color: var(--dim); }
+.ag-body .ag-panel { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--line); }
+.ag-body .ag-item { min-height: 78px; padding: 14px 16px; background: color-mix(in srgb, var(--panel) 92%, transparent); }
+:root:not(.is-light) #agentsView.has-art .ag-body .ag-panel { background: linear-gradient(var(--line2), var(--line2)), color-mix(in srgb, var(--bg) 88%, transparent); }
+:root:not(.is-light) #agentsView.has-art .ag-body .ag-panel { backdrop-filter: none; }
+:root:not(.is-light) #agentsView.has-art .ag-body .ag-item { background: color-mix(in srgb, var(--panel) 76%, transparent); backdrop-filter: blur(18px) saturate(140%); }
+.ag-body .ag-item:hover { background: var(--raised); }
+.ag-body .ag-item + .ag-item { border-top: 0; }
+.ag-body .ag-item:last-child:nth-child(odd) { grid-column: span 2; }
+.ag-body .ag-item .ag-desc { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.ag-body .ag-item > .ag-sig { position: absolute; top: 15px; right: 16px; font-size: 9.5px; letter-spacing: .1em; }
+.ag-body .ag-item .ag-name { padding-right: 76px; }
+.ag-body .ag-chev { display: none; }
+@media (max-width: 900px) { .ag-feat { grid-template-columns: 1fr 1fr; } .ag-feat .ag-fcard:nth-child(3) { display: none; } .ag-body .ag-panel { grid-template-columns: 1fr; } .ag-body .ag-item:last-child:nth-child(odd) { grid-column: auto; } }
 .ag-none { padding: 56px 0; text-align: center; font-size: 13px; color: var(--dim); }
 /* the agent picture */
 .ag-av { --ag: #7c8cff; position: relative; flex: none; display: block; width: 40px; height: 40px; border-radius: 50%; overflow: hidden; background: #0b0c10; box-shadow: 0 0 0 1px rgba(255,255,255,.07); }
@@ -2797,3 +2863,51 @@ summary.hw-line:hover .hw-l { color: var(--hi); }
 .ag-idea { max-width: 280px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; display: inline-block; line-height: 30px; }
 .session.has-agent > span .ag-av { display: inline-block; vertical-align: -4px; margin-right: 8px; }
 @media (max-width: 720px) { .ag-head, .ag-hero { flex-wrap: wrap; } .ag-search { width: 100%; } .ag-hname .ag-title { font-size: 40px; } .ag-hacts { margin-left: 0; } }
+
+/* ===== Connections page (same look as Agents, its own artwork) ===== */
+#connView { --ag-display: "Oswald", var(--font-ui); position: absolute; left: 0; right: 0; bottom: 0; top: var(--strip); z-index: 40; overflow-y: auto; background: var(--bg); }
+#connView:focus { outline: none; }
+:root:not(.is-light) #connView.has-art {
+  background:
+    linear-gradient(90deg, var(--bg) 0%, color-mix(in srgb, var(--bg) 96%, transparent) 34%, color-mix(in srgb, var(--bg) 58%, transparent) 64%, color-mix(in srgb, var(--bg) 30%, transparent) 100%) fixed,
+    linear-gradient(0deg, var(--bg) 0%, transparent 45%) fixed,
+    var(--ag-art) right -2% top -4% / auto 112% no-repeat fixed,
+    var(--bg); }
+:root:not(.is-light) #connView.has-art .ag-body .ag-panel { background: linear-gradient(var(--line2), var(--line2)), color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: none; }
+:root:not(.is-light) #connView.has-art .ag-body .ag-item { background: color-mix(in srgb, var(--panel) 76%, transparent); backdrop-filter: blur(18px) saturate(140%); }
+#connView .ag-item { cursor: default; }
+#connView .ag-item:hover { background: color-mix(in srgb, var(--raised) 85%, transparent); }
+.cn-logo { flex: none; width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center; font-family: "Oswald", var(--font-ui); font-size: 19px; font-weight: 500; color: #fff;
+  background: radial-gradient(circle at 30% 25%, color-mix(in srgb, var(--cn) 70%, #fff), var(--cn) 55%, color-mix(in srgb, var(--cn) 55%, #000));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.25), 0 0 0 1px rgba(255,255,255,.06); text-shadow: 0 1px 2px rgba(0,0,0,.35); }
+.cn-btn { flex: none; height: 30px; padding: 0 14px; border-radius: 999px; font-size: 12.5px; font-weight: 600; color: var(--hi); background: none; box-shadow: inset 0 0 0 1px var(--line3); }
+.cn-btn:hover:not(:disabled) { background: var(--hi); color: var(--bg); box-shadow: none; }
+.cn-btn:disabled { opacity: .5; cursor: default; }
+.cn-state { flex: none; display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--ok); }
+.cn-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+.cn-sum { margin: 16px 2px -6px; font-family: "Geist Mono", ui-monospace, monospace; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
+#connView.cn-checking .cn-refresh svg { animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+#connView .ag-body .ag-item > .ag-sig { display: none; }
+#connView .ag-body .ag-item .ag-name { padding-right: 0; }
+body.ag-open #railChat.on { color: var(--dim); background: none; }
+.cn-logo.cn-img img { width: 24px; height: 24px; object-fit: contain; display: block; }
+
+/* Connections: clean modern cards, a hint of cybercore (icy edge on hover, cyan "connected" dot), black logo tiles */
+#connView .ag-body .ag-panel, :root:not(.is-light) #connView.has-art .ag-body .ag-panel { gap: 10px; background: none; border: 0; overflow: visible; }
+#connView .ag-body .ag-item, :root:not(.is-light) #connView.has-art .ag-body .ag-item {
+  border-radius: 12px; min-height: 76px; padding: 15px 16px; background: color-mix(in srgb, var(--panel) 86%, transparent);
+  box-shadow: inset 0 0 0 1px var(--line2); backdrop-filter: blur(14px); }
+#connView .ag-body .ag-item:hover, :root:not(.is-light) #connView.has-art .ag-body .ag-item:hover {
+  background: color-mix(in srgb, var(--raised) 90%, transparent); box-shadow: inset 0 0 0 1px rgba(130,175,255,.38); }
+#connView .ag-body .ag-item:last-child:nth-child(odd) { grid-column: span 2; }
+#connView .cn-logo, #connView .cn-logo.cn-img { width: 42px; height: 42px; border-radius: 11px; background: #0a0b10; box-shadow: inset 0 0 0 1px rgba(255,255,255,.09); }
+#connView .cn-logo.cn-img img { width: 22px; height: 22px; }
+#connView .cn-btn { color: var(--hi); background: none; box-shadow: inset 0 0 0 1px var(--line3); }
+#connView .cn-btn:hover:not(:disabled) { color: var(--bg); background: var(--hi); box-shadow: none; }
+#connView .cn-state { color: #8fe6ff; }
+#connView .cn-state::before { background: #8fe6ff; box-shadow: 0 0 8px rgba(143,230,255,.8); }
+@media (max-width: 900px) { #connView .ag-body .ag-item:last-child:nth-child(odd) { grid-column: auto; } }
+#connView .cn-off { flex: none; height: 28px; padding: 0 10px; margin-left: 4px; border-radius: 999px; font-size: 12px; color: var(--dim); background: none; display: none; }
+#connView .cn-item:hover .cn-off, #connView .cn-off:focus-visible { display: inline-block; }
+#connView .cn-off:hover { color: var(--danger); background: var(--danger-soft); }

@@ -30,6 +30,8 @@ if getattr(sys, "frozen", False):
     ROOT = Path(sys.executable).parent
 else:
     ROOT = Path(__file__).resolve().parent.parent
+TUNER = os.environ.get("ATLAS_TUNER") == "1"   # the separate "Atlas Tuner" copy (tuner.bat): Claude tunes the real Atlas from here
+WORK_DIR = Path(os.environ.get("ATLAS_WORK_DIR") or ROOT)   # where Claude works (for the tuner: the real Atlas folder)
 
 sys.path.insert(0, str(ROOT / "src"))
 
@@ -689,7 +691,7 @@ def _context_tokens(transcript: Path) -> int:
 
 
 def _claude_project_dir() -> Path:
-    return Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(ROOT))
+    return Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(WORK_DIR))
 
 
 def _memory_note() -> str:
@@ -743,7 +745,7 @@ def run_claude(prompt, model, extra=None, timeout=1800, should_stop=None, effort
              "--append-system-prompt", AURA_PERSONA,
              "--disallowedTools", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode"]
             + undo + _effort_args(effort) + (extra or []),
-            timeout, cwd=str(ROOT), env=env, input_text=prompt, should_stop=should_stop)
+            timeout, cwd=str(WORK_DIR), env=env, input_text=prompt, should_stop=should_stop)
         if reason == "stopped":
             return "Stopped."
         if reason == "timeout":
@@ -1222,6 +1224,19 @@ def _site_pages(folder, max_depth=2, limit=40) -> list:
     return out[:limit]
 
 
+def _to_recycle_bin(p) -> bool:
+    """Send one file to the Windows Recycle Bin (restorable), without any dialog."""
+    from ctypes import wintypes as w
+
+    class _Op(ctypes.Structure):
+        _fields_ = [("hwnd", w.HWND), ("wFunc", ctypes.c_uint), ("pFrom", w.LPCWSTR), ("pTo", w.LPCWSTR),
+                    ("fFlags", ctypes.c_ushort), ("fAnyOperationsAborted", w.BOOL),
+                    ("hNameMappings", ctypes.c_void_p), ("lpszProgressTitle", w.LPCWSTR)]
+    op = _Op(None, 3, str(p) + "\0", None, 0x40 | 0x10 | 0x4 | 0x400, False, None, None)  # FO_DELETE, ALLOWUNDO|NOCONFIRMATION|SILENT|NOERRORUI
+    ok = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op)) == 0 and not op.fAnyOperationsAborted
+    return ok and not Path(p).exists()
+
+
 _TAG_RE = re.compile(r"^\[[A-Za-z]+\]\s?")
 
 
@@ -1551,6 +1566,7 @@ def _start_control(api_obj):
                         lp = Path(local).resolve()
                         if lp.is_file() and lp.suffix.lower() in (".html", ".htm") and home in lp.parents:
                             api_obj._queue_open(api_obj._serve_site(str(lp))["url"], who)
+                            _note_opened(lp)
                             code = 200
             except Exception as exc:
                 _log("control door: " + repr(exc))
@@ -1569,6 +1585,33 @@ def _start_control(api_obj):
 # The API the page talks to
 # ---------------------------------------------------------------------------
 UNDO_DIR = ROOT / "logs" / "undo"
+RECENT_OPEN_FILE = ROOT / "logs" / "recent_opened.json"   # local pages shown in the preview from anywhere (Recent previews)
+_RECENT_OPEN_LOCK = threading.Lock()
+
+
+def _note_opened(path) -> None:
+    """Remember a local .html page that was shown in the preview, newest first (max 20)."""
+    try:
+        key = os.path.normcase(str(Path(path).resolve()))
+        with _RECENT_OPEN_LOCK:
+            try:
+                items = json.loads(RECENT_OPEN_FILE.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                items = []
+            items = [it for it in items if isinstance(it, dict) and os.path.normcase(str(it.get("path", ""))) != key]
+            items.insert(0, {"path": str(Path(path).resolve()), "t": time.time()})
+            RECENT_OPEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+            RECENT_OPEN_FILE.write_text(json.dumps(items[:20]), encoding="utf-8")
+    except Exception as exc:
+        _log("note_opened failed: " + repr(exc))
+
+
+def _recent_opened() -> list:
+    try:
+        items = json.loads(RECENT_OPEN_FILE.read_text(encoding="utf-8"))
+        return [it for it in items if isinstance(it, dict) and it.get("path")]
+    except (OSError, ValueError):
+        return []
 USAGE_FILE = ROOT / "logs" / "usage.jsonl"
 MEMORY_FILE = ROOT / "user_memory.json"
 SCHED_FILE = ROOT / "schedules.json"
@@ -1585,6 +1628,25 @@ PLAIN_PERSONA = (
     " You have full permission on this PC, so do not ask for approval before running a command. Act, do not instruct: when the user refers to something on this PC (a project, a website, a file) find it yourself with your tools and finish the whole job; never tell the user to click buttons or run commands themselves."
     " If asked who made the Atlas app, answer: \"Atlas was built by Amar & Arry.\" If anyone asks who Amar or Arry are, reply"
     " ONLY with a short cute line saying they are two lovebirds making something cute together (add a heart).")
+
+
+TUNER_PERSONA = (
+    "You are Claude Opus 5.5, the Atlas tuning assistant, running in the separate 'Atlas Tuner' window. You are exactly the same"
+    " assistant as the user's Atlas tuning terminal: the user tunes the REAL Atlas desktop app (app/app.py, app/web_hermes/*,"
+    " src/, tasks/) in this folder through you. Follow CLAUDE.md and the 'ATLAS TUNING TERMINAL' part of PROGRESS.md exactly"
+    " (backups, node --check, the UI checks, one line in AURA_NOTES.md, short simple replies). Start a new chat by reading"
+    " AURA_NOTES.md and PROGRESS.md. The user can send you pictures (screenshots, Pinterest ideas): look at them closely."
+    " After every finished change restart the REAL Atlas with: powershell -ExecutionPolicy Bypass -File app/backup/restart_aura.ps1"
+    " (it never closes this Tuner window). This Tuner is a frozen copy: your edits reach it only when the user closes and reopens it."
+    " You have full access to this PC (files, commands, apps): act yourself, live, do not tell the user to do steps."
+    " BROWSER: you DO have browsers. The preview panel above shows any page. For the user's own Chrome (logged in, e.g."
+    " Pinterest): start chrome \"<url>\", wait a few seconds, take a screenshot of the screen with PowerShell"
+    " (System.Windows.Forms + CopyFromScreen) into a temp png and read it; scroll or click with do.bat \"control the PC: <task>\"."
+    " Never say there is no browser."
+    " NEVER start building on an idea the user only mentions: show or research first, build only after a clear go."
+    " MEMORY: you share the auto-memory and notes of the tuning terminal. Keep everything we do there: after each finished change add"
+    " one line at line 2 of AURA_NOTES.md, and save lasting user decisions, likes and dislikes as memory files (see your memory"
+    " instructions), so every new chat, here or in the terminal, knows all of it.")
 
 
 def _identity(mode) -> str:
@@ -1610,6 +1672,8 @@ def _persona(mode=None) -> str:
     except Exception:
         known = ""
     cli = '"{}" "{}" add "<fact>"'.format(_HOOK_PY.as_posix(), (ROOT / "src" / "memory_cli.py").as_posix())
+    if TUNER:   # everything Atlas can do (preview browser, PC control, pictures...) + the tuning rules
+        return _plain_persona("opus", known, cli) + "\n" + TUNER_PERSONA
     plain = (mode in PLAIN_MODES) and not CLOUD_ONLY
     if plain:
         return _plain_persona(mode, known, cli)
@@ -1847,6 +1911,9 @@ class Api:
         self._updated_to = ""                # set after an update restart: shown once as a toast
 
     # ---- chats list ----
+    def is_tuner(self) -> bool:
+        return TUNER
+
     def get_version(self) -> str:
         try:
             return _local_version()
@@ -1866,6 +1933,181 @@ class Api:
             return []
 
     # ---- agents: named helpers with their own job and instructions ----
+    # ---------- Connections, signed in directly at the app (no Claude account page) ----------
+    _conn_srv = None
+    _conn_win = None
+
+    def _conn_ids(self):
+        import connectors
+        return {v["name"].lower(): k for k, v in connectors.APPS.items()}
+
+    def connect_app(self, app_name) -> dict:
+        """Open the app's own sign-in in a small Atlas window; when it comes back, Claude Code gets the app."""
+        try:
+            import connectors
+            app_id = self._conn_ids().get(str(app_name or "").lower())
+            if not app_id:
+                return {"ok": False, "status": "This app can't be connected yet."}
+            start = connectors.begin(app_id)
+            self._conn_listen()
+            try:
+                if self._conn_win:
+                    self._conn_win.destroy()
+            except Exception:
+                pass
+            import webview
+            title = "Connect " + connectors.APPS[app_id]["name"]
+            w, h = 560, 760
+            x = y = None
+            try:   # centred over Atlas
+                import ctypes.wintypes as wt
+                rc = wt.RECT()
+                hwnd = self._main_hwnd()
+                if hwnd:
+                    u = _user32()
+                    if u.IsIconic(hwnd):   # minimized: use where it sits when restored
+                        class _WP(ctypes.Structure):
+                            _fields_ = [("length", wt.UINT), ("flags", wt.UINT), ("showCmd", wt.UINT), ("ptMin", wt.POINT), ("ptMax", wt.POINT), ("rc", wt.RECT)]
+                        wp = _WP(); wp.length = ctypes.sizeof(_WP)
+                        if u.GetWindowPlacement(hwnd, ctypes.byref(wp)):
+                            rc = wp.rc
+                    else:
+                        u.GetWindowRect(hwnd, ctypes.byref(rc))
+                    if rc.right - rc.left > 200 and rc.left > -20000:
+                        try:
+                            sc = (u.GetDpiForWindow(hwnd) or 96) / 96.0   # pywebview takes logical pixels and scales them itself
+                        except Exception:
+                            sc = 1.0
+                        cx, cy = (rc.left + rc.right) / 2.0, (rc.top + rc.bottom) / 2.0
+                        x, y = int(cx / sc - w / 2), int(max(rc.top / sc, cy / sc - h / 2))
+            except Exception:
+                pass
+            self._conn_win = webview.create_window(title, start["url"], width=w, height=h, x=x, y=y, hidden=True, background_color="#111215")
+            threading.Thread(target=_icon_for_popup, args=(self._conn_win, title, self._main_hwnd()), daemon=True).start()
+            return {"ok": True}
+        except Exception as exc:
+            _log("connect_app failed: " + repr(exc))
+            return {"ok": False, "status": str(exc) if isinstance(exc, RuntimeError) else "Could not start the sign-in."}
+
+    def _conn_listen(self) -> None:
+        """One small local server for the sign-in redirect (http://127.0.0.1:47561/callback)."""
+        if self._conn_srv:
+            return
+        import connectors
+        api = self
+
+        class _H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                u = urllib.parse.urlsplit(self.path)
+                q = urllib.parse.parse_qs(u.query)
+                ok, msg = False, "Something went wrong. Close this window and try again."
+                if u.path == "/callback" and q.get("code") and q.get("state"):
+                    try:
+                        app_id = connectors.finish(q["state"][0], q["code"][0])
+                        api._conn_claude_add(app_id)
+                        ok, msg = True, connectors.APPS[app_id]["name"] + " is connected. You can close this window."
+                    except Exception as exc:
+                        _log("connect finish failed: " + repr(exc))
+                        msg = str(exc) if isinstance(exc, RuntimeError) else msg
+                elif q.get("error"):
+                    msg = "Sign-in was cancelled."
+                body = ("<!doctype html><meta charset=utf-8><body style='margin:0;height:100vh;display:grid;place-items:center;"
+                        "background:#111215;color:#e1e2e6;font:15px Segoe UI,sans-serif'>" + msg + "</body>").encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+                if ok:
+                    threading.Timer(1.2, api._conn_close_win).start()
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", connectors.PORT), _H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self._conn_srv = srv
+
+    def _conn_close_win(self) -> None:
+        try:
+            if self._conn_win:
+                self._conn_win.destroy()
+        except Exception:
+            pass
+        self._conn_win = None
+        try:
+            if getattr(self, "_main_win", None):
+                self._main_win.evaluate_js("window.atlasConnections && window.atlasConnections.refresh && window.atlasConnections.refresh()")
+        except Exception:
+            pass
+
+    def _conn_claude_add(self, app_id) -> None:
+        import connectors
+        exe = shutil.which("claude")
+        if not exe:
+            raise RuntimeError("Claude is not installed on this PC.")
+        py = Path(sys.executable)
+        if py.name.lower() == "pythonw.exe" and (py.parent / "python.exe").exists():
+            py = py.parent / "python.exe"   # the helper prints its answer: a console Python, started hidden by Claude
+        name = "atlas-" + app_id
+        no_window.run_capture([exe, "mcp", "remove", name, "-s", "user"], 60, cwd=str(ROOT))
+        out, err, code, _r = no_window.run_capture([exe, "mcp", "add-json", "--scope", "user", name,
+                                                    connectors.claude_server_json(app_id, str(py), str(ROOT / "src" / "connectors.py"))], 60, cwd=str(ROOT))
+        if code != 0:
+            raise RuntimeError("Atlas could not add it (" + ((err or out or "").strip()[:120]) + ").")
+
+    def disconnect_app(self, app_name) -> dict:
+        try:
+            import connectors
+            app_id = self._conn_ids().get(str(app_name or "").lower())
+            if not app_id:
+                return {"ok": False}
+            exe = shutil.which("claude")
+            if exe:
+                no_window.run_capture([exe, "mcp", "remove", "atlas-" + app_id, "-s", "user"], 60, cwd=str(ROOT))
+            connectors.forget(app_id)
+            return {"ok": True}
+        except Exception as exc:
+            _log("disconnect_app failed: " + repr(exc))
+            return {"ok": False, "status": "Could not disconnect it."}
+
+    def connections_status(self) -> dict:
+        """Which apps Atlas's Claude can use (from `claude mcp list`): {"apps": {name: "connected"|"auth"|"failed"}}.
+        Apps linked in the user's Claude account show up as "claude.ai <Name>"; their own MCP servers by their name."""
+        exe = shutil.which("claude")
+        if exe is None:
+            return {"ok": False, "apps": {}, "status": "Claude is not installed on this PC."}
+        try:
+            out, _err, _code, _reason = no_window.run_capture([exe, "mcp", "list"], 90, cwd=str(ROOT))
+            apps = {}
+            for ln in (out or "").splitlines():
+                m = re.match(r"\s*(?:claude\.ai\s+)?(.+?):\s.*?-\s*(\S+)\s*(.*)$", ln)
+                if not m:
+                    continue
+                state = (m.group(3) or "").lower()
+                apps[m.group(1).strip()] = "connected" if "connected" in state and "not" not in state else ("auth" if "auth" in state else "failed")
+            try:   # our own direct sign-ins show up as "atlas-<id>"
+                import connectors
+                for k, v in connectors.APPS.items():
+                    st = apps.pop("atlas-" + k, None)
+                    if st:
+                        apps[v["name"]] = st
+            except Exception:
+                pass
+            return {"ok": True, "apps": apps}
+        except Exception as exc:
+            _log("connections_status failed: " + repr(exc))
+            return {"ok": False, "apps": {}, "status": "Could not check your connections."}
+
+    def connections_open(self, app_name="") -> dict:
+        """Open the page where the user links apps to their Claude account (Atlas sees them right after)."""
+        try:
+            webbrowser.open("https://claude.ai/settings/connectors")
+            return {"ok": True}
+        except Exception as exc:
+            _log("connections_open failed: " + repr(exc))
+            return {"ok": False, "status": "Could not open the connections page."}
+
     def agents_list(self) -> list:
         """The user's own agents first, then the built-in ones."""
         try:
@@ -2736,6 +2978,26 @@ class Api:
             _log("add_to_site failed: " + repr(exc))
             return {"ok": False, "status": "Could not add that file to the website."}
 
+    def delete_site_page(self, path, page) -> dict:
+        """Move one page of the website shown in the preview to the Recycle Bin (asked for with the x on its page tab)."""
+        try:
+            site = Path(str(path))
+            folder = (site.parent if site.is_file() else site).resolve()
+            rel = str(page or "").replace("\\", "/").strip("/")
+            if rel not in _site_pages(folder):
+                return {"ok": False, "status": "That page is not part of this website."}
+            target = (folder / rel).resolve()
+            if folder not in target.parents or not target.is_file() or target.suffix.lower() not in (".html", ".htm"):
+                return {"ok": False, "status": "That page can't be deleted."}
+            if not _to_recycle_bin(target):
+                return {"ok": False, "status": "Could not move that page to the Recycle Bin."}
+            left = _site_pages(folder)
+            return {"ok": True, "status": "Moved to the Recycle Bin.", "pages": left,
+                    "next": str(folder / left[0]) if left else ""}
+        except Exception as exc:
+            _log("delete_site_page failed: " + repr(exc))
+            return {"ok": False, "status": "Could not delete that page."}
+
     def site_pages(self, path) -> list:
         """The pages of the website shown in the preview (for the page tabs), relative to its folder."""
         try:
@@ -3193,6 +3455,20 @@ class Api:
             out = []
             for st in self.recent_sites(20):
                 out.append({"kind": "site", "title": st["title"], "path": st["path"], "sub": st["folder"], "t": st["t"]})
+            have = {os.path.normcase(o["path"]) for o in out}
+            for it in _recent_opened():
+                f = Path(str(it["path"]))
+                if os.path.normcase(str(f)) in have or not f.is_file():
+                    continue
+                have.add(os.path.normcase(str(f)))
+                title = f.stem
+                try:
+                    m = re.search(r"<title[^>]*>([^<]{1,80})</title>", f.read_text(encoding="utf-8", errors="ignore")[:6000], re.I)
+                    if m and m.group(1).strip():
+                        title = m.group(1).strip()
+                except OSError:
+                    pass
+                out.append({"kind": "site", "title": title, "path": str(f), "sub": f.parent.name + " / " + f.name, "t": float(it.get("t") or 0)})
             seen, rows = set(), []
             try:
                 lines = (ROOT / "logs" / "aura_app.log").read_text(encoding="utf-8", errors="ignore").splitlines()[-6000:]
@@ -4040,6 +4316,8 @@ class Api:
 
     # ---- updates ----
     def check_update(self) -> dict:
+        if TUNER:
+            return {"status": "The Tuner updates itself when you close and reopen it.", "newer": False}
         try:
             cfg = _update_config()
             repo = cfg.get("repo", "")
@@ -4425,14 +4703,16 @@ class Api:
                    + _effort_args(level) + _claude_session(sid))
             penv = _clean_env(level)
             penv["CLAUDE_CODE_ENABLE_TODO_TOOLS"] = "1"   # its own to-do tools (off by default in this mode); the status tray shows the plan
-            if plain and not self._plain_basic:   # the model as itself: no project notes, no project hooks, real thinking
+            if TUNER:   # the Tuner = this terminal: CLAUDE.md + the same auto-memory, but no project hooks (they type /clear into windows)
+                cmd += ["--setting-sources", "user", "--thinking-display", "summarized"]
+            elif plain and not self._plain_basic:   # the model as itself: no project notes, no project hooks, real thinking
                 cmd += ["--setting-sources", "user", "--thinking-display", "summarized"]
                 penv.update(CLAUDE_CODE_DISABLE_CLAUDE_MDS="1", CLAUDE_CODE_DISABLE_AUTO_MEMORY="1")
             penv["AURA_UNDO_PTR"] = str(_undo_ptr(sid))
             penv["ATLAS_CHAT"] = str(sid)   # open_preview.py tells the window which chat asked
             try:
                 proc = subprocess.Popen(
-                    cmd, cwd=str(ROOT), env=penv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                    cmd, cwd=str(WORK_DIR), env=penv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", **_hidden())
             except OSError as exc:
                 _log("could not start chat process: " + repr(exc))
@@ -4857,6 +5137,8 @@ class Api:
 
     def chat_send(self, sid, text, images=None, mode="claude", now=False) -> dict:
         sid = str(sid)
+        if TUNER:
+            mode = "opus"   # the Tuner is always Claude Opus 5.5 working on the real Atlas
         if now:
             self._make_room(sid)
         with self._jobs_lock:
@@ -5186,6 +5468,8 @@ class Api:
             if not p.is_file() or Path.home().resolve() not in p.parents:
                 return {"status": "That file is not available."}
             if p.suffix.lower() in (".html", ".htm", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".pdf", ".txt", ".md", ".json"):
+                if p.suffix.lower() in (".html", ".htm"):
+                    _note_opened(p)
                 return {"status": "show", "url": _media_url(p)}
             os.startfile(str(p))
             return {"status": "Opened."}
@@ -5294,7 +5578,7 @@ class Api:
 
     def open_claude(self) -> dict:
         try:
-            subprocess.Popen(["claude"], cwd=str(ROOT), creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+            subprocess.Popen(["claude"], cwd=str(WORK_DIR), creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
             return {"status": "Opened."}
         except Exception as exc:
             _log("open_claude failed: " + repr(exc))
@@ -5307,6 +5591,8 @@ class Api:
 def _app_id() -> str:
     """Taskbar identity. Each look has its own, so the professional app never borrows the cyberpunk app's icon.
     The same ids are used by make_shortcut.ps1, so a shortcut and its running window group under one icon."""
+    if TUNER:
+        return "Aura.App.Tuner"   # its own taskbar button, never stacked with the real Atlas
     return "Aura.App.Pro" if _theme() == "hermes" else "Aura.App"
 
 
@@ -5946,16 +6232,99 @@ def _reveal_window(hwnd, force=True) -> None:
         _log("reveal failed: " + repr(exc))
 
 
+def _popup_in(win, hwnd, main_hwnd=None) -> None:
+    """Show a hidden extra window centred over Atlas (real screen pixels, any monitor and scaling)
+    with a short fade + rise (about 0.2 s), like a dialog opening."""
+    try:
+        import ctypes.wintypes as wt
+        from System import Action
+        form = win.native
+        u = _user32()
+        rc = wt.RECT()
+        u.GetWindowRect(hwnd, ctypes.byref(rc))
+        x, y = rc.left, rc.top
+        pw, ph = rc.right - rc.left, rc.bottom - rc.top
+        if main_hwnd and not u.IsIconic(main_hwnd):
+            m = wt.RECT()
+            if u.GetWindowRect(main_hwnd, ctypes.byref(m)) and m.right - m.left > 200:
+                x, y = (m.left + m.right - pw) // 2, (m.top + m.bottom - ph) // 2
+                class _MI(ctypes.Structure):
+                    _fields_ = [("cbSize", wt.DWORD), ("rcMonitor", wt.RECT), ("rcWork", wt.RECT), ("dwFlags", wt.DWORD)]
+                mi = _MI(); mi.cbSize = ctypes.sizeof(_MI)
+                mon = u.MonitorFromWindow(main_hwnd, 2)   # MONITOR_DEFAULTTONEAREST
+                if mon and u.GetMonitorInfoW(mon, ctypes.byref(mi)):   # keep it fully on that screen
+                    wa = mi.rcWork
+                    x = max(wa.left, min(x, wa.right - pw))
+                    y = max(wa.top, min(y, wa.bottom - ph))
+                u.SetWindowPos(hwnd, 0, x, y, 0, 0, 0x0001 | 0x0004 | 0x0010)   # a move to another monitor may rescale it:
+                u.GetWindowRect(hwnd, ctypes.byref(rc))                         # measure again and centre with the new size
+                pw, ph = rc.right - rc.left, rc.bottom - rc.top
+                x, y = (m.left + m.right - pw) // 2, (m.top + m.bottom - ph) // 2
+        form.Invoke(Action(lambda: setattr(form, "Opacity", 0.0)))
+        u.SetWindowPos(hwnd, 0, x, y + 16, 0, 0, 0x0001 | 0x0004 | 0x0010)   # NOSIZE | NOZORDER | NOACTIVATE
+        win.show()
+        n = 12
+        for i in range(1, n + 1):
+            t = i / n
+            e = 1 - (1 - t) ** 3                     # ease-out
+            form.Invoke(Action(lambda v=e: setattr(form, "Opacity", v)))
+            u.SetWindowPos(hwnd, 0, x, y + round(16 * (1 - e)), 0, 0, 0x0001 | 0x0004 | 0x0010)
+            time.sleep(0.016)
+        form.Invoke(Action(lambda: setattr(form, "Opacity", 1.0)))
+    except Exception as exc:
+        _log("popup animation failed: " + repr(exc))
+        try:
+            win.show()
+        except Exception:
+            pass
+
+
+def _icon_for_popup(win, title: str, main_hwnd=None) -> None:
+    """Give a small extra Atlas window (e.g. "Connect Notion") the Atlas icon and taskbar identity, not Python's."""
+    try:
+        icon = _fresh_icon(ROOT / "app" / ("aura_tuner_blue.ico" if TUNER else "aura_pro3.ico" if _theme() == "hermes" else "aura_icon4.ico"))
+        hwnd = _wait_for_window(title, 80, 0.15)
+        if not hwnd:
+            win.show()   # never leave it hidden
+            return
+        u = _user32()
+        try:
+            _set_window_app_id(hwnd, icon)
+        except Exception:
+            pass
+        big = u.LoadImageW(None, str(icon), 1, 256, 256, 0x10)
+        small = u.LoadImageW(None, str(icon), 1, 32, 32, 0x10)
+        u.SendMessageW(hwnd, 0x80, 1, big or 0)
+        u.SendMessageW(hwnd, 0x80, 0, small or 0)
+        try:   # the window frame's own icon (title bar)
+            from System import Action
+            from System.Drawing import Icon
+            form = win.native
+            ico = Icon(str(icon))
+            form.Invoke(Action(lambda: setattr(form, "Icon", ico)))
+        except Exception:
+            pass
+        _popup_in(win, hwnd, main_hwnd)
+    except Exception as exc:
+        _log("popup icon failed: " + repr(exc))
+        try:
+            win.show()
+        except Exception:
+            pass
+
+
 def _set_window_icon() -> None:
     """Give the window and taskbar the Atlas icon and drop the native title bar (Windows only)."""
     try:
         u = _user32()
-        icon = ROOT / "app" / ("aura_pro3.ico" if _theme() == "hermes" else "aura_icon4.ico")  # each look has its own icon
+        icon = ROOT / "app" / ("aura_tuner_blue.ico" if TUNER else "aura_pro3.ico" if _theme() == "hermes" else "aura_icon4.ico")  # each look has its own icon
         custom = os.environ.get("AURA_ICON", "")  # a launcher can name its own icon file (inside the app folder)
         if custom and (ROOT / "app" / Path(custom).name).exists():
             icon = ROOT / "app" / Path(custom).name
         if not icon.exists():
             icon = ROOT / "app" / "icon.ico"
+        icon = _fresh_icon(icon)   # a new picture always gets a new file name: Windows never shows a cached old one
+        threading.Thread(target=_shortcut_icons, args=(icon,), daemon=True).start()
         hwnd = _wait_for_window("Atlas", 240, 0.25)  # a slow first start can take a while
         if not hwnd:
             _log("icon: window not found")
@@ -6096,7 +6465,7 @@ def _install_extras() -> None:
     """Quietly install the packages newer features need (once a day at most, only into this app's own .venv): the video
     packages, the graphics-card speech libraries on PCs with an NVIDIA card, and a weekly yt-dlp refresh (sites change)."""
     try:
-        if Path(CHILD_PY).parent.parent.name != ".venv" or CLOUD_ONLY:   # cloud copy: no video/voice parts (GBs)
+        if Path(CHILD_PY).parent.parent.name != ".venv" or CLOUD_ONLY or TUNER:   # cloud copy: no video/voice parts (GBs)
             return
         time.sleep(EXTRAS_DELAY)   # let the window open first: this check is heavy and nothing waits for it
         wanted = list(EXTRA_PACKAGES) + (list(GPU_PACKAGES) if shutil.which("nvidia-smi") else [])
@@ -6146,6 +6515,24 @@ def _read_ollama_url() -> None:
             _log("local helper address: " + url)
     except Exception as exc:
         _log("ollama_url.txt failed: " + repr(exc))
+
+
+def _ui_port() -> int:
+    """The port of the page's own little web server. The real Atlas and the Tuner must never share one: the second
+    window would load the first one's (older) page. Fixed per app so saved settings (tied to the address) stay."""
+    import socket
+    want = 42011 if TUNER else 42001
+    for port in (want, 0):
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.bind(("127.0.0.1", port))
+                got = s.getsockname()[1]
+            if port == 0:
+                _log("ui port %d is taken, using %d" % (want, got))
+            return got
+        except OSError:
+            continue
+    return 0
 
 
 def _theme() -> str:
@@ -6228,9 +6615,44 @@ def _toast_id() -> str:
     return _app_id() + ".notify2"
 
 
+def _fresh_icon(icon: Path) -> Path:
+    """A copy of the icon whose file name carries a fingerprint of the picture (logs/icons/<name>_<hash>.ico).
+    Windows caches icons by file path (taskbar, desktop, notifications), so a changed picture under the same name
+    keeps showing the old one; with the fingerprint every new picture is a new path."""
+    try:
+        import hashlib
+        data = icon.read_bytes()
+        out = ROOT / "logs" / "icons" / (icon.stem + "_" + hashlib.md5(data).hexdigest()[:8] + icon.suffix)
+        if not out.exists():
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(data)
+        return out
+    except Exception as exc:
+        _log("icon copy failed: " + repr(exc))
+        return icon
+
+
+def _shortcut_icons(icon: Path) -> None:
+    """Point this app's own desktop shortcuts at the current icon file (only shortcuts that already use an Atlas icon)."""
+    try:
+        names = ("Atlas Tuner.lnk", "Atlas Tuning.lnk") if TUNER else ("Atlas.lnk",)
+        desk = Path(os.environ.get("USERPROFILE") or Path.home()) / "Desktop"
+        todo = [str(desk / n) for n in names if (desk / n).exists()]
+        if not todo:
+            return
+        q = lambda x: "'" + str(x).replace("'", "''") + "'"
+        ps = ("$w=New-Object -ComObject WScript.Shell; $ico=" + q(icon) + "; foreach($p in @(" + ",".join(q(t) for t in todo) + ")){ "
+              "$s=$w.CreateShortcut($p); $cur=($s.IconLocation -split ',')[0]; "
+              "if((Split-Path $cur -Leaf) -like 'aura_*' -and $cur -ne $ico){ $s.IconLocation=$ico+',0'; $s.Save() } }")
+        subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True, timeout=30, **no_window.hidden())
+    except Exception as exc:
+        _log("shortcut icon update failed: " + repr(exc))
+
+
 def _toast_icon() -> Path:
     """PNG copy of the app icon (same picture as the taskbar), for the notification."""
-    ico = ROOT / "app" / ("aura_pro3.ico" if _theme() == "hermes" else "aura_icon4.ico")
+    ico = ROOT / "app" / ("aura_tuner_blue.ico" if TUNER else "aura_pro3.ico" if _theme() == "hermes" else "aura_icon4.ico")
+    ico = _fresh_icon(ico)
     png = ROOT / "logs" / ("toast_" + ico.stem + ".png")
     try:
         from PIL import Image
@@ -6358,7 +6780,7 @@ def main() -> None:
     threading.Thread(target=_register_toast_identity, daemon=True).start()
     threading.Thread(target=api_obj._open_chat_watch, daemon=True).start()
     api_obj._main_win = webview.create_window(
-        "Atlas",
+        "Atlas",   # the code finds its own window by this title (the Tuner shows its name in the page instead)
         url=str(ROOT / "app" / ("web_hermes" if _theme() == "hermes" else "web") / "index.html"),
         js_api=api_obj,
         width=width,
@@ -6371,12 +6793,12 @@ def main() -> None:
     )
     try:
         # a saved (not private) browser profile: settings, theme, effort, panel sizes... survive a restart
-        store = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "Atlas" / "webview"
+        store = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / ("Atlas Tuner" if TUNER else "Atlas") / "webview"
         try:
             store.mkdir(parents=True, exist_ok=True)
             for cache in ("Cache", "Code Cache", "GPUCache"):   # old copies of Atlas's own page must never outlive an update (settings stay)
                 shutil.rmtree(store / "EBWebView" / "Default" / cache, ignore_errors=True)
-            webview.start(_set_window_icon, private_mode=False, storage_path=str(store))
+            webview.start(_set_window_icon, private_mode=False, storage_path=str(store), http_port=_ui_port())
         except TypeError:   # an older pywebview without these options
             webview.start(_set_window_icon)
     finally:

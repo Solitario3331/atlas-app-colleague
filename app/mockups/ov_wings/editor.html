@@ -1,0 +1,55 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Wings editor</title><style>
+body{margin:0;background:#0b0c10;font:14px system-ui;color:#ddd;display:flex;gap:24px;padding:20px;align-items:flex-start}
+#p{position:relative;width:560px;height:780px;background:#111216;border:1px solid #26282e;border-radius:10px;overflow:hidden;flex:none}
+#t{position:absolute;left:44px;right:44px;top:80px;display:grid;grid-template-columns:1fr 1fr;gap:9px;z-index:2;pointer-events:none}
+#t i{height:92px;border:1px solid #2a2c33;border-radius:12px;background:rgba(17,18,22,.88)}
+#c{position:absolute;cursor:grab;touch-action:none}#c:active{cursor:grabbing}
+.ctl{width:300px}.ctl label{display:block;margin:18px 0 6px;color:#9cc4ff;font-weight:600}
+input[type=range]{width:100%}
+button{margin-top:22px;padding:10px 22px;border-radius:999px;border:0;background:#3d7bff;color:#fff;font:600 15px system-ui;cursor:pointer}
+#msg{margin-top:12px;color:#7fe0a0;min-height:20px}.hint{color:#888;font-size:13px;line-height:1.5}
+</style></head><body>
+<div id="p"><div id="t"><i></i><i></i><i></i><i></i></div><canvas id="c"></canvas></div>
+<div class="ctl">
+ <div class="hint">Drag the wings to move them.<br>Mouse wheel over them = bigger / smaller.</div>
+ <label>Size <span id="sv"></span></label><input id="size" type="range" min="120" max="560" value="320">
+ <label>Glitch <span id="gv"></span></label><input id="gl" type="range" min="0" max="100" value="45">
+ <label>Rotate <span id="rv"></span></label><input id="rot" type="range" min="-180" max="180" value="0">
+ <label>Brightness <span id="bv"></span></label><input id="br" type="range" min="40" max="100" value="90">
+ <button id="save">Save</button><div id="msg"></div>
+</div>
+<script>
+var img=new Image(), c=document.getElementById('c'), x=0, y=null, ctx=c.getContext('2d');
+var S=document.getElementById('size'), G=document.getElementById('gl'), B=document.getElementById('br'), R=document.getElementById('rot');
+img.onload=function(){ fetch('wings_settings.json?'+Date.now()).then(function(r){return r.ok?r.json():null}).then(function(v){
+  if(v){ S.value=v.width; G.value=v.glitch; B.value=v.brightness; R.value=v.rotate||0; x=v.left; y=v.top; } draw(); }).catch(draw); };
+img.src='wings_raw.png';
+function draw(){
+  var w=+S.value, h=Math.round(w*img.height/img.width); c.width=w; c.height=h;
+  if(y===null) y=780-h;
+  c.style.left=x+'px'; c.style.top=y+'px'; c.style.opacity=B.value/100; c.style.transform='rotate('+R.value+'deg)';
+  ctx.drawImage(img,0,0,w,h);
+  var d=ctx.getImageData(0,0,w,h), a=d.data, g=+G.value;
+  var th=60-g*0.5, gain=1.6+g*0.02;      // more glitch = lower cut-off, keeps grey blocks + grain
+  for(var i=0;i<a.length;i+=4){
+    var p=(i/4), px=p%w, py=(p/w)|0;
+    var l=0.3*a[i]+0.59*a[i+1]+0.11*a[i+2];
+    var al=Math.max(0,Math.min(255,(l-th)*gain));
+    var f=Math.min(1,(py/h)/0.04)*Math.min(1,((w-px)/w)/0.12); f=f*f*(3-2*f);
+    a[i+3]=al*f;
+  }
+  ctx.putImageData(d,0,0);
+  document.getElementById('sv').textContent=w+'px'; document.getElementById('gv').textContent=g; document.getElementById('bv').textContent=B.value+'%'; document.getElementById('rv').textContent=R.value+'°';
+}
+[S,G,B,R].forEach(function(e){ e.oninput=draw; });
+var drag=null;
+c.onpointerdown=function(e){ drag={sx:e.clientX,sy:e.clientY,x:x,y:y}; c.setPointerCapture(e.pointerId); };
+c.onpointermove=function(e){ if(!drag) return; x=drag.x+e.clientX-drag.sx; y=drag.y+e.clientY-drag.sy; c.style.left=x+'px'; c.style.top=y+'px'; };
+c.onpointerup=function(){ drag=null; };
+c.onwheel=function(e){ e.preventDefault(); var ow=+S.value, oh=c.height; S.value=Math.max(120,Math.min(560,ow-(e.deltaY>0?15:-15))); var nw=+S.value;
+  y=y+oh-Math.round(nw*img.height/img.width); draw(); };   // keep the bottom edge in place
+document.getElementById('save').onclick=function(){
+  var v={left:x, top:y, bottom:780-(y+c.height), width:+S.value, height:c.height, glitch:+G.value, rotate:+R.value, brightness:+B.value, panel:[560,780]};
+  fetch('/save',{method:'POST',body:JSON.stringify(v)}).then(function(r){ document.getElementById('msg').textContent=r.ok?'Saved. Tell Claude "saved".':'Save failed'; });
+};
+</script></body></html>

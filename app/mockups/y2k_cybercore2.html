@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Atlas · cybercore v2</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+@font-face{font-family:Geist;src:url(../web_hermes/fonts/Geist-Variable.woff2) format("woff2");font-weight:100 900}
+@font-face{font-family:GeistMono;src:url(../web_hermes/fonts/GeistMono-Variable.woff2) format("woff2");font-weight:100 900}
+@font-face{font-family:Collapse;src:url(../web_hermes/fonts/Collapse-Bold.woff2) format("woff2");font-weight:700}
+:root{
+  --bg:#03050a; --side:#05080f; --ink:#d9e4f5; --hi:#f6f9ff; --dim:#6d7d98; --faint:#2b3446;
+  --ice:#a9d8ff; --blue:#3d86ff;
+  --line:rgba(160,200,255,.08); --line2:rgba(160,200,255,.14);
+  --edge:linear-gradient(160deg,rgba(255,255,255,.55),rgba(169,216,255,.10) 28%,rgba(255,255,255,.03) 55%,rgba(169,216,255,.28) 100%);
+  --chrome:linear-gradient(180deg,#ffffff 0%,#e3ebf7 18%,#9aa8c0 44%,#2a3348 50%,#8d9cb8 62%,#dfe8f6 84%,#ffffff 100%);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:var(--bg);color:var(--ink);font:14px/1.6 Geist,system-ui,sans-serif;display:flex;overflow:hidden;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+svg{display:block}
+
+/* film grain over everything (very light) */
+.grain{position:fixed;inset:-60%;z-index:60;pointer-events:none;opacity:.055;mix-blend-mode:overlay;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  animation:grain .9s steps(5) infinite}
+@keyframes grain{20%{transform:translate(-4%,3%)}40%{transform:translate(3%,-2%)}60%{transform:translate(-2%,-4%)}80%{transform:translate(4%,2%)}}
+
+/* glass with a thin chrome edge (gradient border) */
+.glass{position:relative;background:linear-gradient(180deg,rgba(18,24,38,.72),rgba(8,11,20,.78));backdrop-filter:blur(18px) saturate(140%)}
+.glass::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;background:var(--edge);pointer-events:none;
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
+.glass::after{content:"";position:absolute;left:1px;right:1px;top:1px;height:40%;border-radius:inherit;pointer-events:none;
+  background:linear-gradient(180deg,rgba(255,255,255,.05),transparent)}
+
+/* ---------- rail ---------- */
+.rail{position:relative;z-index:2;width:52px;flex:none;display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 0;background:var(--side)}
+.logo{width:26px;height:26px;margin:4px 0 16px;filter:drop-shadow(0 0 6px rgba(169,216,255,.45))}
+.rb{width:34px;height:34px;display:grid;place-items:center;border-radius:9px;color:var(--dim);transition:.18s}
+.rb svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.rb:hover{color:var(--hi);background:rgba(160,200,255,.06)}
+.rb.on{color:var(--hi);background:rgba(160,200,255,.08);box-shadow:inset 0 0 0 1px var(--line2)}
+.rail .sp{flex:1}
+
+/* ---------- chat list ---------- */
+.side{position:relative;z-index:2;width:256px;flex:none;display:flex;flex-direction:column;padding:12px 10px;background:var(--side);border-right:1px solid var(--line)}
+.side-head{display:flex;align-items:center;justify-content:space-between;height:34px;padding:0 8px 0 10px;margin-bottom:10px}
+.side-head b{font-weight:600;color:var(--hi)}
+.ib{width:28px;height:28px;display:grid;place-items:center;border-radius:8px;color:var(--dim)}
+.ib:hover{color:var(--hi);background:rgba(160,200,255,.06)}
+.ib svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round}
+.cap{font:500 10.5px GeistMono,monospace;letter-spacing:.14em;text-transform:uppercase;color:var(--faint);padding:14px 10px 6px}
+.chat{position:relative;padding:7px 10px;border-radius:8px;color:#a7b4ca;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;transition:.15s}
+.chat:hover{color:var(--hi);background:rgba(160,200,255,.05)}
+.chat.on{color:var(--hi);background:linear-gradient(90deg,rgba(61,134,255,.16),rgba(61,134,255,.03) 70%,transparent)}
+.chat.on::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:2px;border-radius:2px;background:var(--ice);box-shadow:0 0 10px var(--ice)}
+.side .sp{flex:1}
+.foot{display:flex;align-items:center;justify-content:space-between;padding:8px 10px 2px;font:500 11px GeistMono,monospace;color:var(--faint)}
+.on-dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:#7fd4ff;box-shadow:0 0 8px #7fd4ff;margin-right:7px;vertical-align:1px}
+
+/* ---------- main ---------- */
+main{position:relative;z-index:1;flex:1;min-width:0;display:flex;flex-direction:column;overflow:hidden}
+/* light-speed streaks + haze, very faint, centred on the chrome star */
+.atmo{position:absolute;inset:0;pointer-events:none;z-index:0}
+.atmo::before{content:"";position:absolute;inset:0;background:
+  radial-gradient(38% 34% at 50% 36%,rgba(61,134,255,.16),transparent 70%),
+  radial-gradient(60% 50% at 50% 110%,rgba(110,170,255,.07),transparent 70%)}
+.atmo::after{content:"";position:absolute;inset:-20%;opacity:.55;
+  background:repeating-conic-gradient(from 3deg at 50% 38%,rgba(169,216,255,.06) 0 .25deg,transparent .25deg 4.5deg);
+  -webkit-mask:radial-gradient(closest-side at 50% 38%,transparent 18%,#000 45%,transparent 92%);mask:radial-gradient(closest-side at 50% 38%,transparent 18%,#000 45%,transparent 92%);
+  animation:warp 60s linear infinite}
+@keyframes warp{to{transform:rotate(360deg)}}
+.halftone{position:absolute;left:0;right:0;bottom:0;height:40%;pointer-events:none;opacity:.35;
+  background:radial-gradient(circle,rgba(169,216,255,.22) .9px,transparent 1.3px) 0 0/6px 6px;
+  -webkit-mask:linear-gradient(to top,#000,transparent);mask:linear-gradient(to top,#000,transparent)}
+.chatmode .atmo::after,.chatmode .halftone{opacity:.18}
+
+.top{position:relative;z-index:2;height:44px;flex:none;display:flex;align-items:center;padding:0 16px;gap:10px}
+.top .t{color:var(--dim);font-size:13px}
+.top .sp{flex:1}
+.seg{display:flex;padding:2px;border-radius:9px;background:rgba(160,200,255,.05);box-shadow:inset 0 0 0 1px var(--line)}
+.seg button{padding:4px 12px;border-radius:7px;font-size:12px;color:var(--dim)}
+.seg button.on{color:#0a1428;background:linear-gradient(180deg,#fff,#dfe8f6 55%,#c3d0e4);box-shadow:0 0 12px rgba(169,216,255,.25)}
+
+.view{position:relative;z-index:1;flex:1;min-height:0;display:none;flex-direction:column}
+.view.on{display:flex}
+
+/* front */
+.front{align-items:center;justify-content:center;padding:0 24px 7vh}
+#gl{width:300px;height:300px;margin:-24px 0 -6px}
+.word{position:relative;font:700 clamp(56px,9vw,108px)/.9 Collapse,Geist,sans-serif;letter-spacing:.1em;padding-left:.1em;text-transform:uppercase;
+  background:var(--chrome);-webkit-background-clip:text;background-clip:text;color:transparent;
+  filter:drop-shadow(0 1px 0 rgba(255,255,255,.25)) drop-shadow(0 10px 30px rgba(61,134,255,.25))}
+.word::after{content:"ATLAS";position:absolute;inset:0;padding-left:inherit;color:transparent;
+  background:linear-gradient(100deg,transparent 35%,rgba(255,255,255,.95) 48%,rgba(169,216,255,.6) 52%,transparent 65%) -150% 0/250% 100% no-repeat;
+  -webkit-background-clip:text;background-clip:text;animation:sheen 7s ease-in-out infinite}
+@keyframes sheen{0%,55%{background-position:-150% 0}85%,100%{background-position:250% 0}}
+.sub{margin-top:14px;color:var(--dim);font-size:15px}
+.comp-wrap{flex:none;width:100%;padding:8px max(24px,calc((100% - 720px)/2)) 16px}
+.front .comp-wrap{width:min(720px,100%);padding:0;margin-top:30px}
+.comp{border-radius:18px;padding:12px 10px 9px 16px;transition:box-shadow .25s}
+.comp:focus-within{box-shadow:0 0 0 4px rgba(61,134,255,.08),0 0 40px rgba(61,134,255,.18)}
+.comp>*{position:relative;z-index:1}
+.comp textarea{width:100%;height:42px;resize:none;background:none;border:0;outline:0;color:var(--hi);font:15px/1.5 Geist,sans-serif;caret-color:var(--ice)}
+.comp textarea::placeholder{color:#5d6b84}
+.tools{display:flex;align-items:center;gap:6px}
+.tools .sp{flex:1}
+.pill{height:30px;padding:0 11px;border-radius:999px;display:flex;align-items:center;gap:7px;font-size:12.5px;color:#a7b4ca;transition:.15s}
+.pill:hover{color:var(--hi);background:rgba(160,200,255,.06)}
+.pill.r{width:30px;padding:0;justify-content:center}
+.pill svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}
+.pill .gem{width:9px;height:9px}
+.pill.ol{box-shadow:inset 0 0 0 1px var(--line2)}
+/* send = a small chrome pearl */
+.send{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;color:#0a1426;
+  background:radial-gradient(circle at 34% 26%,#fff 0 9%,#eaf4ff 20%,#9fb8d8 48%,#3a4f72 74%,#a9c6ea 100%);
+  box-shadow:inset 0 -2px 5px rgba(0,0,0,.35),inset 0 1px 1px #fff,0 0 18px rgba(169,216,255,.35);transition:transform .15s,box-shadow .15s}
+.send:hover{transform:scale(1.06);box-shadow:inset 0 -2px 5px rgba(0,0,0,.35),inset 0 1px 1px #fff,0 0 26px rgba(169,216,255,.6)}
+.send svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2.3;stroke-linecap:round;stroke-linejoin:round}
+.ideas{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap;justify-content:center}
+.idea{padding:7px 14px;border-radius:999px;font-size:12.5px;color:#a7b4ca;cursor:pointer;transition:color .15s}
+.idea:hover{color:var(--hi)}
+
+/* chat */
+.msgs{flex:1;overflow-y:auto;padding:20px max(24px,calc((100% - 720px)/2)) 24px;display:flex;flex-direction:column;gap:28px}
+.msgs::-webkit-scrollbar{width:8px}.msgs::-webkit-scrollbar-thumb{background:rgba(160,200,255,.12);border-radius:8px}
+.u{align-self:flex-end;max-width:76%}
+.u .bub{border-radius:16px 16px 5px 16px;padding:10px 15px;color:var(--hi)}
+.u .bub>*{position:relative;z-index:1}
+.a{display:grid;grid-template-columns:22px 1fr;gap:12px}
+.a .av{width:20px;height:20px;margin-top:2px;filter:drop-shadow(0 0 5px rgba(169,216,255,.5))}
+.a .txt p+p,.a .txt p+.card,.a .txt .card+p{margin-top:12px}
+.a .txt b{color:var(--hi);font-weight:600}
+.card{border-radius:14px;padding:6px 16px}
+.card>*{position:relative;z-index:1}
+.row{display:grid;grid-template-columns:70px 1fr auto;gap:14px;padding:9px 0;align-items:baseline;border-bottom:1px solid var(--line)}
+.row:last-child{border:0}
+.row .d{font:500 11px GeistMono,monospace;color:var(--ice);letter-spacing:.06em}
+.row .c{font:400 11.5px GeistMono,monospace;color:var(--dim)}
+.caret{display:inline-block;width:7px;height:15px;margin-left:3px;vertical-align:-2px;border-radius:1px;background:var(--ice);box-shadow:0 0 8px var(--ice);animation:blink 1.05s steps(2) infinite}
+@keyframes blink{50%{opacity:0}}
+.hint{display:flex;justify-content:center;margin-top:8px;font-size:11.5px;color:var(--faint)}
+
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <linearGradient id="chr" x1="0" y1="0" x2=".3" y2="1">
+    <stop offset="0" stop-color="#fff"/><stop offset=".25" stop-color="#e3ebf7"/><stop offset=".46" stop-color="#8f9eb8"/>
+    <stop offset=".52" stop-color="#253048"/><stop offset=".68" stop-color="#9fb2d0"/><stop offset="1" stop-color="#ffffff"/></linearGradient>
+  <path id="st4" d="M0,-50 C4,-10 10,-4 50,0 C10,4 4,10 0,50 C-4,10 -10,4 -50,0 C-10,-4 -4,-10 0,-50Z"/>
+</defs></svg>
+<div class="grain"></div>
+
+<nav class="rail">
+  <svg class="logo" viewBox="-55 -55 110 110"><use href="#st4" fill="url(#chr)"/></svg>
+  <button class="rb on" title="Chats"><svg viewBox="0 0 24 24"><path d="M4 5.5h16v10.5H9.5L5 20v-4H4z"/></svg></button>
+  <button class="rb" title="New chat" data-go="front"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+  <button class="rb" title="Agents"><svg viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="3.5"/><path d="M12 4.5V8M9.5 13h.01M14.5 13h.01"/></svg></button>
+  <div class="sp"></div>
+  <button class="rb" title="Theme"><svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg></button>
+  <button class="rb" title="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg></button>
+</nav>
+
+<aside class="side">
+  <div class="side-head"><b>Chats</b><span style="display:flex;gap:2px">
+    <button class="ib" title="New chat" data-go="front"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+    <button class="ib" title="Search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg></button></span></div>
+  <div class="cap">Today</div>
+  <div class="chat on" data-go="chat">Plan a weekend in Lisbon</div>
+  <div class="chat">Fix my printer queue</div>
+  <div class="chat">Birthday message for mum</div>
+  <div class="cap">This week</div>
+  <div class="chat">Compare two laptops</div>
+  <div class="chat">Explain compound interest</div>
+  <div class="chat">Weekly meal plan</div>
+  <div class="sp"></div>
+  <div class="foot"><span><span class="on-dot"></span>Online</span><span>0.1.94</span></div>
+</aside>
+
+<main id="main">
+  <div class="atmo"></div><div class="halftone"></div>
+  <div class="top"><span class="t" id="ttl">New chat</span><span class="sp"></span>
+    <div class="seg"><button data-v="front" class="on">Front</button><button data-v="chat">Chat</button></div></div>
+
+  <section class="view front on" id="front">
+    <canvas id="gl" aria-hidden="true"></canvas>
+    <div class="word" aria-label="Atlas">ATLAS</div>
+    <p class="sub">What can I do for you today?</p>
+    <div class="comp-wrap"><div class="comp glass">
+      <textarea placeholder="Message Atlas…"></textarea>
+      <div class="tools">
+        <button class="pill r" title="Attach"><svg viewBox="0 0 24 24"><path d="M20.5 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/></svg></button>
+        <button class="pill"><svg class="gem" viewBox="-55 -55 110 110"><use href="#st4" fill="url(#chr)"/></svg>Sonnet 5.5</button>
+        <button class="pill ol">Effort: Medium</button>
+        <span class="sp"></span>
+        <button class="send" title="Send"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+      </div></div></div>
+    <div class="ideas"><span class="idea glass">Plan my week</span><span class="idea glass">Help me pick a movie</span><span class="idea glass">Clean up my Downloads</span></div>
+  </section>
+
+  <section class="view" id="chat">
+    <div class="msgs">
+      <div class="u"><div class="bub glass"><span>Plan a cheap weekend in Lisbon for two, we like food and views.</span></div></div>
+      <div class="a">
+        <svg class="av" viewBox="-55 -55 110 110"><use href="#st4" fill="url(#chr)"/></svg>
+        <div class="txt">
+          <p>Here's a relaxed two-day plan that keeps costs low and puts the best viewpoints at golden hour.</p>
+          <div class="card glass">
+            <div class="row"><span class="d">Sat AM</span><span>Alfama walk + Miradouro de Santa Luzia</span><span class="c">free</span></div>
+            <div class="row"><span class="d">Sat PM</span><span>Time Out Market, sunset at Senhora do Monte</span><span class="c">€35</span></div>
+            <div class="row"><span class="d">Sun AM</span><span>Tram 28 early, pastéis de nata in Belém</span><span class="c">€12</span></div>
+            <div class="row"><span class="d">Sun PM</span><span>LX Factory and dinner in Bairro Alto</span><span class="c">€50</span></div>
+          </div>
+          <p>Want me to <b>find a cheap place to stay</b> near Alfama too?<span class="caret"></span></p>
+        </div>
+      </div>
+    </div>
+    <div class="comp-wrap"><div class="comp glass">
+      <textarea placeholder="Message Atlas…"></textarea>
+      <div class="tools">
+        <button class="pill r" title="Attach"><svg viewBox="0 0 24 24"><path d="M20.5 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/></svg></button>
+        <button class="pill"><svg class="gem" viewBox="-55 -55 110 110"><use href="#st4" fill="url(#chr)"/></svg>Sonnet 5.5</button>
+        <button class="pill ol">Effort: Medium</button>
+        <span class="sp"></span>
+        <button class="send" title="Send"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+      </div></div>
+      <div class="hint">Enter to send · Shift+Enter for a new line</div></div>
+  </section>
+</main>
+
+<script id="fs" type="x-shader/x-fragment">
+precision highp float;
+uniform vec2 R; uniform float T; uniform vec2 M;
+mat2 rot(float a){float c=cos(a),s=sin(a);return mat2(c,-s,s,c);}
+float smin(float a,float b,float k){float h=clamp(.5+.5*(b-a)/k,0.,1.);return mix(b,a,h)-k*h*(1.-h);}
+float cone(vec3 p,float r1,float r2,float h){vec2 q=vec2(length(p.xz),p.y);float b=(r1-r2)/h;float a=sqrt(1.-b*b);float k=dot(q,vec2(-b,a));
+  if(k<0.)return length(q)-r1; if(k>a*h)return length(q-vec2(0.,h))-r2; return dot(q,vec2(a,b))-r1;}
+float spikes(vec3 p){ p.z*=1.9;
+  float d=cone(p,.30,.015,1.15);
+  d=min(d,cone(vec3(p.x,-p.y,p.z),.30,.015,1.15));
+  d=min(d,cone(vec3(p.y,p.x,p.z),.30,.015,1.15));
+  d=min(d,cone(vec3(-p.y,-p.x,p.z),.30,.015,1.15));
+  return d*.52;}
+float map(vec3 p){
+  p.xz*=rot(sin(T*.4)*.55+M.x*1.4); p.yz*=rot(sin(T*.31)*.25+M.y*.9); p.xy*=rot(T*.12);
+  float d=smin(length(p*vec3(1.,1.,1.5))/1.25-.33,spikes(p),.28);
+  vec3 b1=vec3(cos(T*.8)*.78,sin(T*.8)*.78,sin(T*1.3)*.25);
+  vec3 b2=vec3(cos(T*.55+2.6)*.62,sin(T*.55+2.6)*.62,cos(T*.9)*.3);
+  d=smin(d,length(p-b1)-.11,.32); d=smin(d,length(p-b2)-.075,.28);
+  d+=.012*sin(7.*p.x+T*1.7)*sin(6.*p.y-T*1.3)*sin(5.*p.z+T);
+  return d;}
+vec3 nor(vec3 p){vec2 e=vec2(.0015,-.0015);return normalize(e.xyy*map(p+e.xyy)+e.yyx*map(p+e.yyx)+e.yxy*map(p+e.yxy)+e.xxx*map(p+e.xxx));}
+vec3 env(vec3 d){
+  float y=d.y, a=atan(d.x,d.z);
+  vec3 c=mix(vec3(.02,.035,.07),vec3(.16,.27,.50),smoothstep(-.2,.9,y));
+  c+=vec3(.95,.97,1.)*smoothstep(.80,.93,y)*1.4;                                  /* softbox above */
+  c+=vec3(.55,.75,1.)*exp(-pow((y-.08)*9.,2.))*1.3;
+  c+=vec3(.85,.92,1.)*exp(-pow((y-.45)*7.,2.))*.35;                              /* horizon band */
+  c+=vec3(.75,.88,1.)*pow(max(0.,sin(a*2.+.6)),60.)*smoothstep(-.35,.5,y)*2.2;   /* tall strip lights */
+  c+=vec3(.25,.5,1.)*pow(max(0.,sin(a*5.-1.1)),30.)*smoothstep(-.1,.6,y)*.9;
+  c*=mix(.40,1.,smoothstep(-.55,.05,y));                                          /* dark floor */
+  return c;}
+void main(){
+  vec2 uv=(gl_FragCoord.xy-.5*R)/R.y;
+  vec3 ro=vec3(0.,0.,4.9), rd=normalize(vec3(uv,-1.75));
+  float t=0., md=1e3; bool hit=false;
+  for(int i=0;i<110;i++){ vec3 p=ro+rd*t; float d=map(p); md=min(md,d); if(d<.0008){hit=true;break;} t+=d*.9; if(t>7.)break; }
+  if(hit){
+    vec3 p=ro+rd*t, n=nor(p), v=-rd, r=reflect(rd,n);
+    float f=pow(1.-max(dot(n,v),0.),4.);
+    vec3 col=vec3(env(normalize(r+n*.035)).r, env(r).g, env(normalize(r-n*.035)).b);   /* slight dispersion at edges */
+    col*=vec3(.80,.86,.97); col+=vec3(.45,.7,1.)*f*.55;
+    col=col/(1.+col*.55); col=pow(col,vec3(.4545));
+    gl_FragColor=vec4(col,1.);
+  } else {
+    float g=exp(-md*16.)*.28*smoothstep(.5,.25,length(uv)); vec3 c=vec3(.35,.6,1.)*g;
+    gl_FragColor=vec4(c,g);
+  }
+}
+</script>
+<script>
+(function(){
+  /* view switch (demo only) */
+  var seg=document.querySelectorAll(".seg button"),ttl=document.getElementById("ttl"),main=document.getElementById("main");
+  function show(v){
+    seg.forEach(function(b){b.classList.toggle("on",b.dataset.v===v)});
+    document.getElementById("front").classList.toggle("on",v==="front");
+    document.getElementById("chat").classList.toggle("on",v==="chat");
+    main.classList.toggle("chatmode",v==="chat");
+    document.querySelector(".chat").classList.toggle("on",v==="chat");
+    ttl.textContent=v==="front"?"New chat":"Plan a weekend in Lisbon";
+    running=v==="front"; if(running)requestAnimationFrame(frame);
+  }
+  seg.forEach(function(b){b.addEventListener("click",function(){show(b.dataset.v)})});
+  document.querySelectorAll("[data-go]").forEach(function(b){b.addEventListener("click",function(){show(b.dataset.go)})});
+
+  /* liquid chrome star (WebGL raymarch) */
+  var c=document.getElementById("gl"),gl=c.getContext("webgl",{premultipliedAlpha:true,alpha:true,antialias:false});
+  var running=true;
+  if(!gl){return;}
+  var dpr=Math.min(window.devicePixelRatio||1,2),S=300;
+  c.width=S*dpr;c.height=S*dpr;gl.viewport(0,0,c.width,c.height);
+  function sh(t,src){var s=gl.createShader(t);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))console.error(gl.getShaderInfoLog(s));return s;}
+  var pr=gl.createProgram();
+  gl.attachShader(pr,sh(gl.VERTEX_SHADER,"attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}"));
+  gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,document.getElementById("fs").textContent));
+  gl.linkProgram(pr);gl.useProgram(pr);
+  var buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+  var loc=gl.getAttribLocation(pr,"p");gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
+  var uR=gl.getUniformLocation(pr,"R"),uT=gl.getUniformLocation(pr,"T"),uM=gl.getUniformLocation(pr,"M");
+  var mx=0,my=0,tx=0,ty=0,t0=performance.now();
+  window.addEventListener("pointermove",function(e){tx=(e.clientX/innerWidth-.5);ty=(e.clientY/innerHeight-.5);});
+  var still=matchMedia("(prefers-reduced-motion:reduce)").matches;
+  function frame(now){
+    mx+=(tx-mx)*.04;my+=(ty-my)*.04;
+    gl.uniform2f(uR,c.width,c.height);gl.uniform1f(uT,still?2.:(now-t0)/1000);gl.uniform2f(uM,mx,my);
+    gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);gl.drawArrays(gl.TRIANGLES,0,3);
+    if(running&&!still)requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  if(location.hash==="#chat")show("chat");
+})();
+</script>
+</body>
+</html>

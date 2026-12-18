@@ -1081,7 +1081,9 @@
     row.appendChild(del);
     if (working && subText(s.id)) { var sb = document.createElement("small"); sb.className = "run-sub"; sb.textContent = subText(s.id); row.appendChild(sb); }
     row.addEventListener("dblclick", function (e) { if (s.id === currentId && !row.classList.contains("renaming")) { e.preventDefault(); renameInline(row, span, s); } });
-    row.addEventListener("click", function () { if (s.id !== currentId) openSession(s.id); });
+    row.addEventListener("click", function () {   // also the chat already open: it leaves Agents/Connections and shows it
+      if (s.id !== currentId) openSession(s.id); else { agentsClose(true); histClose(true); focusInput(); }
+    });
     row.addEventListener("keydown", function (e) {
       if (e.target === row && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); row.click(); }
       if (e.target === row && e.key === "F2") { e.preventDefault(); renameInline(row, span, s); }
@@ -1258,7 +1260,7 @@
       del.title = "Delete chat"; del.setAttribute("aria-label", "Delete chat " + title);
       del.addEventListener("click", function (ev) { ev.stopPropagation(); deleteChat(s); });
       r.appendChild(del);
-      function go() { var id = s.id; histClose(true); if (id !== currentId) openSession(id); else focusInput(); }
+      function go() { var id = s.id; histClose(true); if (id !== currentId) openSession(id); else { agentsClose(true); focusInput(); } }
       r.addEventListener("click", go);
       r.addEventListener("keydown", function (ev) { if (ev.target === r && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); go(); } });
       list.appendChild(r);
@@ -1368,6 +1370,15 @@
   }
   var AG_BUILTIN_ART = { researcher: 7, writer: 6, planner: 5, "pc-helper": 2, tutor: 3, shopper: 4, email: 9, data: 10, career: 8,
                          coder: 13, language: 16, translator: 24, chef: 12, fitness: 17, money: 20, travel: 0, gifts: 15, social: 22 };
+  // built-in agents: cybercore pictures in agents_art/ (<id>_o orb, _b banner, _bg artwork behind the page). DEMO art from Pinterest: replace before publishing.
+  var AG_PIN = { researcher: 1, writer: 1, planner: 1, "pc-helper": 1, tutor: 1, shopper: 1, email: 1, data: 1, career: 1, coder: 1,
+                 language: 1, translator: 1, chef: 1, fitness: 1, money: 1, travel: 1, gifts: 1, social: 1 };
+  function agPin(a, kind) { return a && a.builtin && !a.image && AG_PIN[a.id] ? "agents_art/" + a.id + "_" + kind + ".jpg" : ""; }
+  function agSetArt(url) {   // the big artwork painted behind the Agents page (dark look only, see CSS)
+    if (!agv) return;
+    agv.style.setProperty("--ag-art", url ? 'url("' + url + '")' : "none");
+    agv.classList.toggle("has-art", !!url);
+  }
   function agArt(spec, px) {
     var key = spec.motif + spec.seed + spec.c1 + spec.c2 + px;
     if (agArtCache[key]) return agArtCache[key];
@@ -1506,20 +1517,124 @@
   }
   function agentsOpen(id) {
     if (!api || !api.agents_list) { toast("One moment, still loading."); return; }
-    histClose(true);
+    histClose(true); if (cv) connClose(true);   // only one page on top, only one rail button lit
     if (!agv) {
       agv = agEl("div"); agv.id = "agentsView"; agv.setAttribute("role", "region"); agv.setAttribute("aria-label", "Agents"); agv.tabIndex = -1;
       $("main").appendChild(agv);
       $("railAgents").classList.add("on");
+      document.body.classList.add("ag-open");   // only Agents is highlighted in the rail while this page is open
     }
     agentsLoad().then(function () { if (!agv) return; if (id && agentById(id)) agentPage(agentById(id)); else agentsHome(); });
   }
   function agentsClose(keepFocus) {
+    if (cv) connClose(true);
     if (!agv) return;
     agv.remove(); agv = null;
     $("railAgents").classList.remove("on");
+    document.body.classList.remove("ag-open");
     if (!keepFocus && !document.querySelector(".modal-back")) focusInput();
   }
+  // ---------- Connections: apps linked to the user's Claude account, so Atlas can use them in any chat ----------
+  var cv = null, connApps = null, connBusy = false;
+  var CONN = [   // apps that let Atlas sign in directly (Google, Slack, Asana, Box, Figma need an approved app first)
+    ["Notes & projects", "Your notes, issues and plans.", [["Notion", "Search and update your notes.", "#d9d9d9"], ["Linear", "Follow issues and projects.", "#5e6ad2"]]],
+    ["Design", "Make designs from a chat.", [["Canva", "Make designs straight from a chat.", "#00c4cc"]]],
+    ["Money", "Payments and invoices.", [["Stripe", "See payments and customers.", "#635bff"], ["PayPal", "Check payments and invoices.", "#2a6ee8"]]]
+  ];
+  var connWait = {};
+  var CONN_LOGO = { "Gmail": "gmail", "Google Calendar": "googlecalendar", "Google Drive": "googledrive", "Notion": "notion", "Box": "box", "Slack": "slack",
+                    "Asana": "asana", "Linear": "linear", "Canva": "canva", "Figma": "figma", "PayPal": "paypal", "Stripe": "stripe" };
+  function connState(name) {
+    if (!connApps) return "";
+    var k = Object.keys(connApps).filter(function (x) { return x.toLowerCase() === name.toLowerCase(); })[0];
+    return k ? connApps[k] : "off";
+  }
+  function connLoad() {
+    if (!api || !api.connections_status || connBusy) return;
+    connBusy = true; if (cv) cv.classList.add("cn-checking");
+    api.connections_status().then(function (r) { connApps = (r && r.apps) || {}; Object.keys(connWait).forEach(function (k) { if (connState(k) === "connected") delete connWait[k]; }); }).catch(noop)
+      .then(function () { connBusy = false; if (cv) { cv.classList.remove("cn-checking"); connPaint(); } });
+  }
+  function connOpen() {
+    histClose(true); agentsClose(true);
+    if (!cv) {
+      cv = agEl("div"); cv.id = "connView"; cv.className = "has-art"; cv.setAttribute("role", "region"); cv.setAttribute("aria-label", "Connections"); cv.tabIndex = -1;
+      cv.style.setProperty("--ag-art", 'url("agents_art/conn_bg.jpg")');
+      $("main").appendChild(cv);
+      $("railConn").classList.add("on"); document.body.classList.add("ag-open");
+    }
+    connPaint(); connLoad();
+    cv.focus({ preventScroll: true });
+  }
+  function connClose(keepFocus) {
+    if (!cv) return;
+    cv.remove(); cv = null;
+    $("railConn").classList.remove("on"); if (!agv) document.body.classList.remove("ag-open");
+    if (!keepFocus && !document.querySelector(".modal-back")) focusInput();
+  }
+  function connPaint() {
+    if (!cv) return;
+    var top = cv.scrollTop; cv.textContent = "";
+    var inn = agEl("div", "ag-in");
+    var head = agEl("header", "ag-head"), ht = agEl("div", "ag-htxt");
+    ht.appendChild(agEl("h1", "ag-title", "Connections"));
+    ht.appendChild(agEl("p", "ag-lead", "Link your apps once, then ask Atlas about them in any chat."));
+    head.appendChild(ht);
+    var acts = agEl("div", "ag-acts");
+    var rf = agBtn("ag-btn", connBusy ? "Checking\u2026" : "Refresh", '<path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>', function () { connLoad(); connPaint(); });
+    rf.classList.add("cn-refresh"); acts.appendChild(rf);
+    var x = agEl("button", "ag-x"); x.type = "button"; x.title = "Close (Esc)"; x.setAttribute("aria-label", "Close connections");
+    x.innerHTML = agSvg('<path d="M6 6l12 12M18 6L6 18"/>'); x.addEventListener("click", function () { connClose(); });
+    acts.appendChild(x); head.appendChild(acts); inn.appendChild(head);
+    var body = agEl("div", "ag-body");
+    var on = CONN.reduce(function (n, g) { return n + g[2].filter(function (a) { return connState(a[0]) === "connected"; }).length; }, 0);
+    if (connApps) inn.appendChild(agEl("p", "cn-sum", on ? on + " connected" : "Nothing connected yet"));
+    CONN.forEach(function (g) {
+      var cards = g[2].map(function (a, i) {
+        var st = connState(a[0]);
+        var row = agEl("div", "ag-item cn-item" + (st === "connected" ? " cn-on" : "")); row.setAttribute("role", "listitem"); row.style.animationDelay = Math.min(i * 16, 200) + "ms";
+        var logo = agEl("span", "cn-logo"); logo.style.setProperty("--cn", a[2]); logo.setAttribute("aria-hidden", "true");
+        if (CONN_LOGO[a[0]]) {
+          logo.classList.add("cn-img");
+          var im = agEl("img"); im.alt = ""; im.draggable = false; im.src = "conn_logos/" + CONN_LOGO[a[0]] + ".svg";
+          im.onerror = function () { logo.classList.remove("cn-img"); logo.textContent = a[0].charAt(0); };
+          logo.appendChild(im);
+        } else logo.textContent = a[0].charAt(0);
+        row.appendChild(logo);
+        var tx = agEl("span", "ag-itxt"); tx.appendChild(agEl("span", "ag-name", a[0])); tx.appendChild(agEl("span", "ag-desc", a[1])); row.appendChild(tx);
+        if (st === "connected") {
+          row.appendChild(agEl("span", "cn-state", "Connected"));
+          var d = agEl("button", "cn-off", "Disconnect"); d.type = "button";
+          d.addEventListener("click", function () {
+            askConfirm({ title: "Disconnect " + a[0] + "?", text: "Atlas will no longer use " + a[0] + ". You can connect it again any time.", ok: "Disconnect", danger: true }).then(function (yes) {
+              if (!yes) return;
+              api.disconnect_app(a[0]).then(function () { connLoad(); }).catch(noop);
+            });
+          });
+          row.appendChild(d);
+        } else {
+          var waiting = !!connWait[a[0]];
+          var b = agEl("button", "cn-btn", !connApps ? "\u2026" : waiting ? "Waiting\u2026" : st === "auth" ? "Sign in" : "Connect"); b.type = "button"; b.disabled = !connApps || waiting;
+          b.addEventListener("click", function () {
+            connWait[a[0]] = true; connPaint();
+            api.connect_app(a[0]).then(function (r) {
+              if (!r || !r.ok) { delete connWait[a[0]]; connPaint(); toast((r && r.status) || "Could not start the sign-in."); }
+            }).catch(function () { delete connWait[a[0]]; connPaint(); });
+            setTimeout(function () { if (connWait[a[0]]) { delete connWait[a[0]]; connPaint(); } }, 180000);
+          });
+          row.appendChild(b);
+        }
+        return row;
+      });
+      body.appendChild(agPanel(g[0], null, cards, "", g[1]));
+    });
+    inn.appendChild(body); cv.appendChild(inn); cv.scrollTop = top;
+  }
+  window.addEventListener("focus", function () { if (cv) connLoad(); });   // back from linking an app: show it at once
+  window.atlasConnections = { toggle: function () { if (cv) connClose(); else connOpen(); }, isOpen: function () { return !!cv; }, close: function () { connClose(); },
+                              refresh: function () { connWait = {}; if (cv) connLoad(); } };
+  document.addEventListener("keydown", function (e) { if (cv && e.key === "Escape" && !document.querySelector(".modal-back")) { e.preventDefault(); connClose(); } });
+
   function agClose() {
     var x = agEl("button", "ag-x"); x.type = "button"; x.title = "Close (Esc)"; x.setAttribute("aria-label", "Close agents");
     x.innerHTML = agSvg('<path d="M6 6l12 12M18 6L6 18"/>');
@@ -1531,7 +1646,7 @@
     var s = document.createElement("span"); s.className = "ag-av" + (size ? " ag-" + size : ""); s.setAttribute("aria-hidden", "true");
     s.style.setProperty("--ag", a.color || "#7c8cff");
     var im = document.createElement("img"); im.alt = ""; im.draggable = false;
-    im.src = a.image || agArt(agSpec(a), Math.round(px * Math.max(2, window.devicePixelRatio || 1)));
+    im.src = a.image || agPin(a, "o") || agArt(agSpec(a), Math.round(px * Math.max(2, window.devicePixelRatio || 1)));
     s.appendChild(im);
     return s;
   }
@@ -1549,10 +1664,11 @@
     row.addEventListener("click", function () { agentPage(a); });
     return row;
   }
-  function agPanel(title, count, rows, cls) {
+  function agPanel(title, count, rows, cls, tag) {
     var sec = agEl("section", "ag-section" + (cls ? " " + cls : ""));
     var h = agEl("h3", "ag-sec"); h.appendChild(agEl("span", "", title)); if (count != null) h.appendChild(agEl("span", "ag-count", String(count)));
     sec.appendChild(h);
+    if (tag) sec.appendChild(agEl("p", "ag-tag", tag));
     var p = agEl("div", "ag-panel"); p.setAttribute("role", "list");
     rows.forEach(function (r) { p.appendChild(r); });
     sec.appendChild(p);
@@ -1565,9 +1681,27 @@
     if (fn) b.addEventListener("click", fn);
     return b;
   }
+  var AG_FEAT = ["researcher", "writer", "planner"];
+  var AG_TAG = { work: "Research, writing, email and your PC.", learn: "Lessons, languages and translation.", life: "Plans, food, money and travel.", create: "Posts, captions and ideas." };
+  function agFeatured(list) {   // the top row: three big cards with the agents' artwork
+    var w = agEl("div", "ag-feat"); w.setAttribute("role", "list"); w.setAttribute("aria-label", "Featured agents");
+    list.forEach(function (a, i) {
+      var c = agEl("button", "ag-fcard"); c.type = "button"; c.setAttribute("role", "listitem"); c.style.animationDelay = (i * 40) + "ms";
+      c.setAttribute("aria-label", a.name + ": " + (a.desc || ""));
+      var img = agEl("img"); img.alt = ""; img.draggable = false; img.src = a.image || agPin(a, "b") || agArt(agSpec(a), 480); c.appendChild(img);
+      var t = agEl("span", "ag-ftxt"), top = agEl("span", "ag-fname");
+      top.appendChild(agentAvatar(a, "sm")); top.appendChild(agEl("b", "", a.name));
+      t.appendChild(top); t.appendChild(agEl("span", "ag-fdesc", a.desc || ""));
+      c.appendChild(t);
+      c.addEventListener("click", function () { agentPage(a); });
+      w.appendChild(c);
+    });
+    return w;
+  }
   function agentsHome() {
     if (!agv) return;
     agv.textContent = ""; agv.scrollTop = 0;
+    agSetArt("agents_art/home_bg.jpg");
     var inn = agEl("div", "ag-in");
     var head = agEl("header", "ag-head"), ht = agEl("div", "ag-htxt");
     ht.appendChild(agEl("h1", "ag-title", "Agents"));
@@ -1581,28 +1715,49 @@
     acts.appendChild(agClose());
     head.appendChild(acts);
     inn.appendChild(head);
+    var tabs = agEl("div", "ag-tabs"); tabs.setAttribute("role", "tablist"); tabs.setAttribute("aria-label", "Show");
+    AG_CATS.forEach(function (c) {
+      var b = agEl("button", "ag-tab" + (agCat === c[0] ? " on" : ""), c[1]); b.type = "button"; b.dataset.c = c[0]; b.setAttribute("role", "tab");
+      b.addEventListener("click", function () {
+        agCat = c[0];
+        Array.prototype.forEach.call(tabs.children, function (x) { x.classList.toggle("on", x.dataset.c === agCat); });
+        fill();
+      });
+      tabs.appendChild(b);
+    });
+    inn.appendChild(tabs);
     var body = agEl("div", "ag-body"); inn.appendChild(body);
+    function newCard() {
+      var nw = agEl("button", "ag-item ag-newrow"); nw.type = "button";
+      nw.innerHTML = '<span class="ag-newav">' + agSvg('<path d="M12 5v14M5 12h14"/>') + "</span>";
+      var nt = agEl("span", "ag-itxt"); nt.appendChild(agEl("span", "ag-name", "Create agent")); nt.appendChild(agEl("span", "ag-desc", "Give it a name, a job and a picture."));
+      nw.appendChild(nt);
+      nw.addEventListener("click", function () { agentEdit(null); });
+      return nw;
+    }
     function fill() {
       body.textContent = "";
       var words = agQuery.toLowerCase().split(/\s+/).filter(Boolean), n = 0;
       function hit(a) { var hay = (a.name + " " + (a.desc || "") + " " + agCatName(a.category)).toLowerCase(); return words.every(function (w) { return hay.indexOf(w) >= 0; }); }
-      var own = agents.filter(function (a) { return !a.builtin && hit(a); });
-      var rows = own.map(function (a) { return agentRow(a, n++); });
-      if (!words.length) {
-        var nw = agEl("button", "ag-item ag-newrow"); nw.type = "button";
-        nw.innerHTML = '<span class="ag-newav">' + agSvg('<path d="M12 5v14M5 12h14"/>') + "</span>";
-        var nt = agEl("span", "ag-itxt"); nt.appendChild(agEl("span", "ag-name", "Create agent")); nt.appendChild(agEl("span", "ag-desc", "Give it a name, a job and a picture."));
-        nw.appendChild(nt);
-        nw.addEventListener("click", function () { agentEdit(null); });
-        rows.push(nw);
+      function show(cat) { return words.length || agCat === "all" || agCat === cat; }   // a search looks everywhere
+      if (agCat === "all" && !words.length) {
+        var feat = AG_FEAT.map(agentById).filter(Boolean);
+        if (feat.length) body.appendChild(agFeatured(feat));
       }
-      if (rows.length) body.appendChild(agPanel("Your agents", own.length, rows));
+      var own = agents.filter(function (a) { return !a.builtin && hit(a); });
+      function ownSection() {
+        var cards = own.map(function (a) { return agentRow(a, n++); });
+        if (!words.length) cards.push(newCard());
+        if (cards.length) body.appendChild(agPanel("Your agents", own.length, cards, "ag-mine", own.length ? "Agents you made yourself." : "Make one that does exactly what you need."));
+      }
+      if (own.length && show("mine")) ownSection();
       AG_CATS.forEach(function (c) {
-        if (c[0] === "all" || c[0] === "mine") return;
+        if (c[0] === "all" || c[0] === "mine" || !show(c[0])) return;
         var list = agents.filter(function (a) { return a.builtin && a.category === c[0] && hit(a); });
-        if (list.length) body.appendChild(agPanel(c[1], list.length, list.map(function (a) { return agentRow(a, n++); })));
+        if (list.length) body.appendChild(agPanel(c[1], list.length, list.map(function (a) { return agentRow(a, n++); }), "", AG_TAG[c[0]]));
       });
-      if (!body.querySelector(".ag-item:not(.ag-newrow)") && words.length) body.appendChild(agEl("div", "ag-none", "No agent matches “" + agQuery + "”."));
+      if (!own.length && !words.length && (agCat === "all" || agCat === "mine")) ownSection();   // none yet: a quiet invite at the end
+      if (!body.querySelector(".ag-item:not(.ag-newrow)") && words.length) body.appendChild(agEl("div", "ag-none", "No agent matches \u201c" + agQuery + "\u201d."));
     }
     q.addEventListener("input", function () { agQuery = q.value.trim(); fill(); });
     fill();
@@ -1658,8 +1813,11 @@
     if (!agv) return;
     agv.textContent = ""; agv.scrollTop = 0;
     var ban = agEl("div", "ag-banner"); ban.style.setProperty("--ag", a.color || "#7c8cff");
-    var bimg = agEl("img"); bimg.alt = ""; bimg.src = a.image || agArt(agSpec(a), 640); ban.appendChild(bimg);
+    var pin = agPin(a, "b");
+    var bimg = agEl("img"); bimg.alt = ""; bimg.src = a.image || pin || agArt(agSpec(a), 640); ban.appendChild(bimg);
+    if (pin) ban.classList.add("pin");
     agv.appendChild(ban);
+    agSetArt(agPin(a, "bg"));
     var inn = agEl("div", "ag-in ag-detail"); inn.style.setProperty("--ag", a.color || "#7c8cff");
     var top = agEl("div", "ag-top");
     top.appendChild(agCrumbs([["Agents", agentsHome], [a.name]]));
@@ -1978,7 +2136,36 @@
       chips.appendChild(b);
     });
   }
-  window.atlasAgents = { toggle: function () { if (agv && !agv.querySelector(".ag-back")) agentsClose(); else agentsOpen(); } };
+  // mouse back/forward buttons (and the browser Back key): over the preview they move through its pages,
+  // elsewhere Back closes what is open on top (agent page > Agents > All chats) or returns to the chat you were in before
+  function navGo(dir) {
+    if (dir < 0) {
+      if (cv) { connClose(); return; }
+      if (agv) { if (agv.querySelector(".ag-back")) agentsHome(); else agentsClose(); return; }
+      if ($("histView")) { histClose(); return; }
+      var to = navBack.pop(); while (to && !sessions.some(function (x) { return x.id === to; })) to = navBack.pop();
+      if (to) { if (currentId) navFwd.push(currentId); navStep = true; try { openSession(to); } finally { navStep = false; } }
+    } else {
+      var fw = navFwd.pop(); while (fw && !sessions.some(function (x) { return x.id === fw; })) fw = navFwd.pop();
+      if (fw) { if (currentId) navBack.push(currentId); navStep = true; try { openSession(fw); } finally { navStep = false; } }
+    }
+  }
+  function navButton(e, dir) {
+    var pv = $("preview");
+    if (pv && pv.contains(e.target) && $("pvBack")) { (dir < 0 ? $("pvBack") : $("pvFwd")).click(); return; }
+    if (document.querySelector(".modal-back")) return;
+    navGo(dir);
+  }
+  document.addEventListener("mouseup", function (e) {
+    if (e.button !== 3 && e.button !== 4) return;
+    e.preventDefault(); navButton(e, e.button === 3 ? -1 : 1);
+  });
+  document.addEventListener("mousedown", function (e) { if (e.button === 3 || e.button === 4) e.preventDefault(); });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "BrowserBack" || e.key === "BrowserForward") { e.preventDefault(); navButton(e, e.key === "BrowserBack" ? -1 : 1); }
+  });
+  window.atlasAgents = { toggle: function () { if (agv && !agv.querySelector(".ag-back")) agentsClose(); else agentsOpen(); },
+                         isOpen: function () { return !!agv || !!cv; }, close: function () { agentsClose(); connClose(); } };
   document.addEventListener("keydown", function (e) {
     if (!agv || e.key !== "Escape" || document.querySelector(".modal-back")) return;
     e.preventDefault(); e.stopPropagation(); // Esc closes the agents page first; it must not stop a running answer
@@ -2058,7 +2245,9 @@
   }
   /* Open a chat. If it is still working (maybe started before you switched away), its live state comes back:
      text so far, step lines and the running timer. The work of the chat you leave keeps going. */
+  var navBack = [], navFwd = [], navStep = false;   // chats you were in, for the mouse back/forward buttons
   function openSession(id) {
+    if (!navStep && currentId && currentId !== id) { navBack.push(currentId); if (navBack.length > 50) navBack.shift(); navFwd = []; }
     histClose(true); agentsClose(true);
     if (view) view.detach();
     currentId = id;
@@ -4383,7 +4572,15 @@
     el.hidden = !on;
     if (!on) return;
     var active = (sitePage || (lastSite && lastSite.name) || "").toLowerCase();
+    var key = sitePages.join("|") + "#" + !!(api && api.delete_site_page);
+    if (el.dataset.key === key && el.querySelector(".pv-pg")) { markPage(active); return; }   // same pages: just move the underline
+    el.dataset.key = key;
     el.textContent = "";
+    if (!pvInd) {
+      pvInd = document.createElement("span"); pvInd.className = "pv-ind"; pvInd.setAttribute("aria-hidden", "true");
+      if (window.ResizeObserver) new ResizeObserver(function () { moveInd(false); }).observe(el);   // pane resized or shown again
+    }
+    el.appendChild(pvInd);
     sitePages.forEach(function (p) {
       var b = document.createElement("button"); b.type = "button"; b.className = "pv-page"; b.setAttribute("role", "tab");
       b.textContent = p.replace(/\.html?$/i, "").replace(/(^|\/)index$/i, "$1").replace(/\/$/, "") || "Home";
@@ -4392,11 +4589,68 @@
       b.classList.toggle("on", isOn); b.setAttribute("aria-selected", isOn ? "true" : "false");
       b.addEventListener("click", function () {
         if (!lastSite) return;
-        sitePage = p; paintPages();
+        sitePage = p; markPage(p);
         navigate(siteBase() + encPath(p) + "?t=" + Date.now());
       });
-      el.appendChild(b);
+      var wrap = document.createElement("span"); wrap.className = "pv-pg" + (isOn ? " on" : ""); wrap.dataset.p = p;
+      wrap.appendChild(b);
+      if (api && api.delete_site_page) {
+        var x = document.createElement("button"); x.type = "button"; x.className = "pv-x"; x.title = "Delete this page"; x.setAttribute("aria-label", "Delete " + b.textContent);
+        x.innerHTML = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6"/></svg>';
+        x.addEventListener("click", function (e) { e.stopPropagation(); deletePage(p, b.textContent); });
+        wrap.appendChild(x);
+      }
+      el.appendChild(wrap);
     });
+    moveInd(false);
+  }
+  var pvInd = null;
+  function markPage(p) {   // switch the active tab in place (no rebuild), the underline slides over
+    var el = $("pvPages"); if (!el) return;
+    Array.prototype.forEach.call(el.querySelectorAll(".pv-pg"), function (w) {
+      var on = w.dataset.p.toLowerCase() === String(p).toLowerCase(), b = w.querySelector(".pv-page");
+      w.classList.toggle("on", on); b.classList.toggle("on", on); b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    moveInd(true);
+  }
+  function moveInd(animate) {
+    var el = $("pvPages"), w = el && el.querySelector(".pv-pg.on"), b = w && w.querySelector(".pv-page");
+    if (!pvInd) return;
+    if (!b) { pvInd.style.opacity = "0"; return; }
+    var cs = getComputedStyle(b), pl = parseFloat(cs.paddingLeft) || 0, pr = parseFloat(cs.paddingRight) || 0;
+    var x = w.offsetLeft + pl, wd = Math.max(8, b.offsetWidth - pl - pr);
+    if (!animate) pvInd.style.transition = "none";
+    pvInd.style.opacity = "1"; pvInd.style.width = wd + "px"; pvInd.style.transform = "translateX(" + x + "px)";
+    if (!animate) { void pvInd.offsetWidth; pvInd.style.transition = ""; }
+  }
+  function collapseTab(p, done) {   // the deleted tab shrinks away and the others glide over
+    var el = $("pvPages"), w = null;
+    if (el) Array.prototype.forEach.call(el.querySelectorAll(".pv-pg"), function (x) { if (x.dataset.p === p) w = x; });
+    if (!w || (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches)) { done(); return; }
+    w.style.width = w.offsetWidth + "px"; void w.offsetWidth;
+    w.classList.add("gone");
+    var fin = false, end = function () { if (fin) return; fin = true; done(); };
+    w.addEventListener("transitionend", function (e) { if (e.propertyName === "width") end(); });
+    setTimeout(end, 220);
+  }
+  function deletePage(p, label) {
+    var site = lastSite; if (!site || !api) return;
+    askConfirm({ title: "Delete \u201c" + label + "\u201d?", text: p + " goes to the Recycle Bin, so you can still get it back.", ok: "Delete", danger: true })
+      .then(function (yes) {
+        if (!yes) return;
+        return api.delete_site_page(site.path, p).then(function (r) {
+          if (!r || !r.ok) { toast((r && r.status) || "Could not delete that page."); return; }
+          toast(r.status);
+          var shown = (sitePage || site.name || "").toLowerCase();
+          sitePages = r.pages || [];
+          collapseTab(p, function () {
+            if (shown !== p.toLowerCase()) { paintPages(); return; }
+            sitePage = "";
+            if (!r.next) { sitePages = []; paintPages(); return; }
+            api.open_site(r.next).then(function (o) { if (o && o.found) showSite(o, true); else paintPages(); }).catch(noop);
+          });
+        });
+      }).catch(noop);
   }
   function dropOn(on) { pane.classList.toggle("drop-on", !!on && paneOpen() && !!showingSite() && !ovOn); }
   function siteDrop(files) {
@@ -5658,6 +5912,13 @@
     started = true;
     api = window.pywebview.api;
     var restored = uiRestore();
+    if (api.is_tuner) api.is_tuner().then(function (t) { // the separate Atlas Tuner: always Opus, working on the real Atlas
+      if (!t) return;
+      window.atlasTuner = true;
+      document.body.classList.add("tuner");
+      document.title = "Atlas Tuner";
+      MODES.forEach(function (m) { if (m.id === "opus") setMode(m); });
+    }).catch(noop);
     agentsLoad().then(function () { renderSessions(); agentPaint(); paintPlaceholder(); });
     if (api.cloud_only) api.cloud_only().then(function (c) { // this PC has no local helper: Atlas mode only
       if (!c) { restored.then(loadModels); return; }
@@ -6371,9 +6632,17 @@
   $("railTheme").addEventListener("click", function () { setTheme(isLight() ? "dark" : "light"); });
 
   // rail buttons forward to the real controls
+  // on the Agents page the Chats button takes you back to your chat (instead of only showing/hiding the list)
+  $("railChat").addEventListener("click", function (e) {
+    if (window.atlasAgents && window.atlasAgents.isOpen && window.atlasAgents.isOpen()) {
+      e.stopImmediatePropagation(); window.atlasAgents.close();
+      if (body.classList.contains("sb-hidden")) $("sbToggle").click();
+    }
+  }, true);
   forward("railChat", "sbToggle");
   forward("railNew", "newChat");
   $("railAgents").addEventListener("click", function () { if (window.atlasAgents) window.atlasAgents.toggle(); });
+  if ($("railConn")) $("railConn").addEventListener("click", function () { if (window.atlasConnections) window.atlasConnections.toggle(); });
   forward("railSettings", "settingsBtn");
   $("railLogo").addEventListener("mousedown", function (e) {
     var b = document.querySelector("#sidebar .brand");
