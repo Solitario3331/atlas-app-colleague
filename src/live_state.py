@@ -40,9 +40,16 @@ def apply(items, ev) -> None:
         chip = {"k": "chip", "kind": ev.get("kind") or "work", "text": str(ev.get("text") or "")}
         if ev.get("own"):
             chip["own"] = ev["own"]
+            if ev.get("id"):
+                chip["id"] = ev["id"]
         if isinstance(ev.get("detail"), str) and ev["detail"]:
             chip["detail"] = ev["detail"]
         items.append(chip)
+    elif t == "failed":  # a step that did not work: the one with this id, or the newest one
+        for it in reversed(items):
+            if it.get("k") == "chip" and (not ev.get("id") or it.get("id") == ev["id"]):
+                it["bad"] = True
+                break
     elif t == "result":  # the output of the newest step (Details view)
         out = ev.get("out")
         if isinstance(out, str) and out:

@@ -78,6 +78,7 @@ def parse_models(payload, build_mode=True):
             "chat": chat,
             "reasoning": reasoning,
             "effort": effort,
+            "tools": "tools" in params,
         })
 
     if build_mode:
@@ -96,7 +97,7 @@ def check_model_allowed(model_id, catalog, build_mode=True):
     raise ModelNotAllowed(f"Model {model_id} not found")
 
 
-def build_chat_request(model, messages, max_tokens=1024, temperature=0.7, reasoning=None):
+def build_chat_request(model, messages, max_tokens=1024, temperature=0.7, reasoning=None, tools=None):
     if not isinstance(messages, list) or not messages:
         raise ValueError("messages must be a non-empty list")
 
@@ -105,6 +106,17 @@ def build_chat_request(model, messages, max_tokens=1024, temperature=0.7, reason
         if not isinstance(msg, dict):
             raise ValueError("each message must be a dict")
         role = msg.get("role")
+        if role == "tool":   # the result of a tool the model used
+            if not msg.get("tool_call_id") or not isinstance(msg.get("content"), str):
+                raise ValueError("a tool message needs tool_call_id and text")
+            cleaned.append({"role": "tool", "tool_call_id": str(msg["tool_call_id"]), "content": msg["content"]})
+            continue
+        if role == "assistant" and msg.get("tool_calls"):
+            one = {"role": "assistant", "content": msg.get("content") or "", "tool_calls": msg["tool_calls"]}
+            if msg.get("reasoning_details"):   # some models refuse the next step without their own notes
+                one["reasoning_details"] = msg["reasoning_details"]
+            cleaned.append(one)
+            continue
         if role not in ("system", "user", "assistant"):
             raise ValueError("invalid role")
         content = msg.get("content")
@@ -136,7 +148,49 @@ def build_chat_request(model, messages, max_tokens=1024, temperature=0.7, reason
     }
     if isinstance(reasoning, dict) and reasoning:   # e.g. {"effort": "high"} or {"enabled": False}
         req["reasoning"] = reasoning
+    if tools:
+        req["tools"] = tools
     return req
+
+
+def parse_delta(line):
+    """The raw delta of a stream line ({} when there is none): tool calls and reasoning details come in here."""
+    if isinstance(line, bytes):
+        line = line.decode("utf-8", errors="replace")
+    line = line.strip()
+    if not line.startswith("data:"):
+        return {}
+    try:
+        delta = json.loads(line[5:].strip())["choices"][0]["delta"]
+        return delta if isinstance(delta, dict) else {}
+    except (ValueError, TypeError, KeyError, IndexError):
+        return {}
+
+
+def add_tool_calls(calls, delta):
+    """Tool calls arrive in pieces: put the pieces of this delta into the list `calls`."""
+    parts = delta.get("tool_calls")
+    for part in parts if isinstance(parts, list) else []:
+        if not isinstance(part, dict):
+            continue
+        fn = part.get("function") if isinstance(part.get("function"), dict) else {}
+        idx = part.get("index")
+        if not isinstance(idx, int) or isinstance(idx, bool):
+            idx = len(calls) if (part.get("id") or fn.get("name") or not calls) else len(calls) - 1
+        idx = max(0, min(idx, len(calls)))
+        if idx == len(calls):
+            calls.append({"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
+        c = calls[idx]
+        if part.get("id"):
+            c["id"] = str(part["id"])
+        if fn.get("name"):
+            c["function"]["name"] = str(fn["name"])
+        args = fn.get("arguments")
+        if isinstance(args, dict):
+            args = json.dumps(args)
+        if isinstance(args, str):
+            c["function"]["arguments"] += args
+    return calls
 
 
 def parse_stream_line(line):
@@ -231,7 +285,7 @@ class Gateway:
         self._catalog = parse_models(json.loads(text), self.build_mode)
         return self._catalog
 
-    def chat(self, model, messages, on_think=None, **kw):
+    def chat(self, model, messages, on_think=None, calls=None, details=None, **kw):
         self._require_key()
         if self._catalog is None:
             self.models()
@@ -247,6 +301,12 @@ class Gateway:
             raise GatewayError(friendly_error(status, body))
         for line in lines:
             kind, value = parse_stream_line(line)
+            if calls is not None or details is not None:
+                delta = parse_delta(line)
+                if calls is not None:
+                    add_tool_calls(calls, delta)
+                if details is not None and isinstance(delta.get("reasoning_details"), list):
+                    details.extend(delta["reasoning_details"])
             if kind == "text":
                 yield value
             elif kind == "think":

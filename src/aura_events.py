@@ -21,7 +21,11 @@ def _own_step(block):
             body = inp[k][:4000]
             break
     path = inp.get("file_path") if block.get("name") in ("Write", "Edit", "MultiEdit") else ""
-    return [str(block.get("name") or "Tool"), arg[:160], body, path if isinstance(path, str) else ""]
+    out = [str(block.get("name") or "Tool"), arg[:160], body, path if isinstance(path, str) else ""]
+    say = inp.get("description") if isinstance(inp.get("command"), str) else ""
+    if isinstance(say, str) and say.strip():   # what the command is for, in plain words: shown instead of the command
+        out.append(" ".join(say.split())[:120])
+    return out
 
 
 class Translator:
@@ -45,6 +49,10 @@ class Translator:
                 return self._handle_stream_event(obj)
             if t == "assistant":
                 return self._handle_assistant(obj)
+            if t == "user" and self._own:   # which steps did not work
+                content = (obj.get("message") or {}).get("content")
+                return [{"t": "failed", "id": str(b.get("tool_use_id") or "")} for b in (content if isinstance(content, list) else [])
+                        if isinstance(b, dict) and b.get("type") == "tool_result" and b.get("is_error")]
             if t == "result":
                 return self._handle_result(obj)
             if t == "closed":
@@ -146,7 +154,7 @@ class Translator:
             return []
         self._open = False
         if self._own:
-            return [{"t": "tool", "text": "", "own": _own_step(b)} for b in content
+            return [{"t": "tool", "text": "", "own": _own_step(b), "id": str(b.get("id") or "")} for b in content
                     if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") not in ("ToolSearch", "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet")]   # bookkeeping: the plan shows in the status tray
         return [{"t": "tool", "text": "Atlas is working on it..."}]
 

@@ -9,10 +9,10 @@ OR_GROUP = "Other models"
 
 # id = the mode string the app uses; model = what the Claude CLI is started with
 CLAUDE_MODELS = [
-    {"id": "atlas", "model": "claude-sonnet-5-5", "label": "Atlas", "group": "Atlas", "desc": "Sonnet 5.5 plus Qwen on this PC, the all-round helper"},
-    {"id": "fable", "model": "claude-fable-5-2", "label": "Fable 5.2", "desc": "Newest and strongest, for the hardest work"},
-    {"id": "opus", "model": "claude-opus-5-5", "label": "Opus 5.5", "desc": "Deep and careful, for big jobs"},
-    {"id": "claude", "model": "claude-sonnet-5-5", "label": "Sonnet 5.5", "desc": "Smart and quick, the everyday choice"},
+    {"id": "atlas", "model": "claude-sonnet-5-6", "label": "Atlas", "group": "Atlas", "desc": "Sonnet 5.6 plus Qwen on this PC, the all-round helper"},
+    {"id": "fable", "model": "claude-fable-5-2", "label": "Fable 5.2", "desc": "Strongest, for the hardest work"},
+    {"id": "opus", "model": "claude-opus-5-6", "label": "Opus 5.6", "desc": "Deep and careful, for big jobs"},
+    {"id": "claude", "model": "claude-sonnet-5-6", "label": "Sonnet 5.6", "desc": "Smart and quick, the everyday choice"},
     {"id": "auto", "model": "claude-haiku-5-5", "label": "Haiku 5.5", "desc": "Fastest, for light tasks (no thinking)"},
 ]
 LOCAL_MODELS = [{"id": "qwen", "label": "Qwen 3.8", "desc": "Runs on this PC, free and private"}]
@@ -80,7 +80,7 @@ def build_catalog(or_models: list, local_extra=None) -> list:
         out.append({"id": "or:" + mid, "label": "Free router" if router else or_short_name(m),
                     "desc": "Picks a free model for you" if router else provider, "provider": provider,
                     "meta": " \u00b7 ".join(meta), "group": OR_GROUP, "compact": True,
-                    "think": bool(m.get("reasoning")), "effort": bool(m.get("effort")),
+                    "think": bool(m.get("reasoning")), "effort": bool(m.get("effort")), "tools": m.get("tools"),
                     "context": m.get("context") or 0, "vision": bool(m.get("vision"))})
     return out
 

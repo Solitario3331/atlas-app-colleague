@@ -43,5 +43,5 @@ The user is a programming beginner. They want to use Claude but SAVE CLAUDE TOKE
 - Start every new session by reading this file and PROGRESS.md (already injected).
 
 ## Environment
-- Qwen runs through Ollama on this PC (config.bat: OLLAMA_URL, QWEN_MODEL). If Ollama is unreachable, tell the user plainly; do not guess.
+- Models on this PC run in Atlas's own engine (src/engine.py, llama.cpp); Ollama is not needed, models already downloaded with it are also used. If no local model answers, tell the user plainly; do not guess.
 - Agent logs: `logs/agent.log`. App log: `logs/aura_app.log`.

@@ -1,10 +1,11 @@
-"""Where the local helper (Ollama) runs: this PC, or another PC on the home network (ollama_url.txt).
+"""Where the local models run: Atlas's own engine (src/engine.py), Ollama on this PC, or another PC on the home network (ollama_url.txt).
 
 normalize() makes a typed address usable: "192.168.1.6" -> "http://192.168.1.6:11434",
 "http://pc:11434/" -> "http://pc:11434". Empty or junk -> "".
 """
 import os
 import re
+import socket
 from pathlib import Path
 
 DEFAULT = "http://localhost:11434"
@@ -46,8 +47,23 @@ def normalize(text) -> str:
     return scheme + rest
 
 
+def engine_address(root) -> str:
+    """The address of Atlas's own engine while Atlas runs, else ''."""
+    if os.environ.get("ATLAS_ENGINE") == "off":
+        return ""
+    try:
+        url = (Path(root) / "logs" / "engine_addr.txt").read_text(encoding="utf-8").strip()
+        m = re.fullmatch(r"http://127\.0\.0\.1:(\d+)", url)
+        if m:
+            socket.create_connection(("127.0.0.1", int(m.group(1))), 0.5).close()
+            return url
+    except (OSError, ValueError, OverflowError):
+        pass
+    return ""
+
+
 def read_address(root) -> str:
-    """ollama_url.txt in `root` wins; then the OLLAMA_URL setting; then this PC."""
+    """ollama_url.txt in `root` wins; then Atlas's own engine; then the OLLAMA_URL setting; then this PC."""
     try:
         f = Path(root) / "ollama_url.txt"
         if f.exists():
@@ -56,7 +72,7 @@ def read_address(root) -> str:
                 return url
     except OSError:
         pass
-    return normalize(os.environ.get("OLLAMA_URL", "")) or DEFAULT
+    return engine_address(root) or normalize(os.environ.get("OLLAMA_URL", "")) or DEFAULT
 
 
 def is_this_pc(url) -> bool:

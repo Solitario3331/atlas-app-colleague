@@ -9,7 +9,7 @@ set LOOK=1
 if defined AURA_WHERE goto presetanswers
 echo Where should the free helper (Qwen) run?
 echo   1 = on Amar's PC over the home network (this PC has no big graphics card)
-echo   2 = on this PC (needs Ollama and a big graphics card)
+echo   2 = on this PC (you pick a model that fits in Settings)
 set WHERE=1
 set /p WHERE=Type 1 or 2 and press Enter [1]:
 echo.
@@ -96,26 +96,7 @@ goto claude
 
 :local
 if exist ollama_url.txt del ollama_url.txt
-set /p MODEL=<model.txt
-where ollama >nul 2>&1
-if errorlevel 1 (
-  echo Ollama was not found. Install it from https://ollama.com and run install.bat again.
-  pause
-  exit /b
-)
-curl.exe -s -m 5 http://localhost:11434/api/tags >nul 2>&1
-if errorlevel 1 (
-  echo Starting Ollama...
-  start "" /min ollama serve
-  timeout /t 6 /nobreak >nul
-)
-ollama list | findstr /i /c:"%MODEL%" >nul 2>&1
-if errorlevel 1 (
-  echo Downloading %MODEL% - about 17 GB, this can take a while...
-  ollama pull %MODEL%
-) else (
-  echo %MODEL% is already installed.
-)
+echo Atlas runs models by itself. Pick one that fits this PC in Atlas: Settings, Local models.
 
 :claude
 echo.

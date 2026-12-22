@@ -33,6 +33,7 @@
     <div class="side-head">
       <div class="brand"><div class="brand-text"><strong>Chats</strong><small>Online</small></div></div>
       <button id="newChat" type="button" title="New chat" aria-label="New chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+      <button id="incogChat" type="button" title="Incognito chat" aria-label="Incognito chat" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9c3-1.5 6-1.5 9 0 3-1.5 6-1.5 9 0 0 4-2 7-5 7-2 0-3-2-4-2s-2 2-4 2c-3 0-5-3-5-7z"/><path d="M7 11.5h2M15 11.5h2"/></svg></button>
       <button id="searchChat" type="button" title="Search chats (Ctrl+K)" aria-label="Search chats"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg></button>
     </div>
     <div class="filter"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg><input id="chatFilter" type="text" spellcheck="false" autocomplete="off" placeholder="Filter conversations…" aria-label="Filter conversations"></div>
@@ -48,7 +49,9 @@
   <main id="main">
     <div id="topstrip">
       <button id="sbToggle" type="button" title="Show or hide chats (Ctrl+B)" aria-label="Show or hide chats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM9 5v14"/></svg></button>
+      <span id="incogPill" class="incog-pill" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9c3-1.5 6-1.5 9 0 3-1.5 6-1.5 9 0 0 4-2 7-5 7-2 0-3-2-4-2s-2 2-4 2c-3 0-5-3-5-7z"/><path d="M7 11.5h2M15 11.5h2"/></svg>Incognito chat</span>
       <span id="tsDrag" class="ts-drag"></span>
+      <button id="incogClose" type="button" title="Close incognito chat" aria-label="Close incognito chat" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg></button>
       <span id="chatTitle" class="ts-title" aria-hidden="true"></span>
     </div>
     <div id="reminder" role="status" aria-live="polite" hidden><span class="rm-text"></span><button class="rm-x" type="button" title="Dismiss" aria-label="Dismiss the reminder"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg></button></div>
@@ -58,6 +61,7 @@
       <p class="wl-wordmark" aria-label="Atlas">ATLAS</p>
       <h1 class="wl-title">What are we building today?</h1>
     </div>
+    <div id="dropOver" aria-hidden="true"><div><svg viewBox="0 0 24 24"><path d="M12 15V4M7 9l5-5 5 5M5 15v4h14v-4"/></svg><b>Drop it here</b><small>Pictures and files are added to your message</small></div></div>
     <button id="toBottom" type="button" title="Scroll to the newest message" aria-label="Scroll to the newest message"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg></button>
     <div id="composerWrap">
       <div id="thumbs" aria-label="Pictures to send"></div>
@@ -176,6 +180,7 @@
   </section>
 
   <div id="toast" role="status" aria-live="polite"></div>
+  <script src="logos.js"></script>
   <script src="aura.js"></script>
 </body>
 </html>
