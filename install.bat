@@ -5,7 +5,7 @@ title Install Atlas
 echo ==== Install Atlas (run this once) ====
 echo.
 set WHERE=1
-set LOOK=1
+set LOOK=2
 if defined AURA_WHERE goto presetanswers
 echo Where should the free helper (Qwen) run?
 echo   1 = on Amar's PC over the home network (this PC has no big graphics card)
@@ -16,8 +16,8 @@ echo.
 echo Which look do you want?
 echo   1 = Cyberpunk
 echo   2 = Professional
-set LOOK=1
-set /p LOOK=Type 1 or 2 and press Enter [1]:
+set LOOK=2
+set /p LOOK=Type 1 or 2 and press Enter [2]:
 echo.
 goto answersdone
 :presetanswers

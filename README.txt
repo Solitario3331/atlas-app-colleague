@@ -1,10 +1,7 @@
-ATLAS - how to install on your own PC (once)
+ATLAS for Windows 10 and 11
 
-1. Download this folder (GitHub: green Code button > Download ZIP) and unzip it anywhere, for example Documents.
-2. Double-click Install-Colleague.bat. It sets everything up for your PC (your own graphics card runs the free helper)
-   and puts an "Atlas" icon on your desktop. If it asks you to close the window and run it again, do that.
-   - You need your own Claude account (the installer opens the sign-in).
-3. Open "Atlas" from your desktop.
+1. Download AtlasSetup.exe: https://github.com/Solitario3331/atlas-app/releases/latest/download/AtlasSetup.exe
+2. Double-click it. If Windows shows a blue warning: More info > Run anyway.
+3. Press Install, then Connect Claude (your own Claude account), then Open Atlas.
 
-Updates come from Amar: Settings > Update, then close Atlas and open it again.
-Problems: double-click check_setup.bat and send the result to Amar.
+Updates: Settings > Update.

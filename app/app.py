@@ -554,7 +554,7 @@ def _local_version() -> str:
 
 
 LOCAL_ONLY = ("update.json", "theme.txt", "ollama_url.txt", "cloud_only.txt", "claude_token.txt")   # per-PC files an update must never overwrite
-DEFAULT_UPDATE = {"repo":"Solitario3331/aura-app", "branch": "main", "token": ""}
+DEFAULT_UPDATE = {"repo":"Solitario3331/atlas-app", "branch": "main", "token": ""}
 
 
 def _update_config() -> dict:
@@ -570,6 +570,8 @@ def _update_config() -> dict:
                     cfg[k] = v.strip()
     except (OSError, ValueError):
         pass
+    if cfg["repo"].lower().endswith("-app-colleague"):   # since 0.1.108 everybody shares one channel; only personal notes stay apart
+        cfg.update(repo=DEFAULT_UPDATE["repo"], branch=DEFAULT_UPDATE["branch"], token="", note="reminder_colleague.json")
     return cfg
 
 
@@ -4492,7 +4494,7 @@ class Api:
             cached = getattr(self, "_rem_cache", None)
             if cached and cached[0] == (repo, ref) and ref != branch:
                 return cached[1]  # nothing new on GitHub since the last look: no second request
-            url = "https://raw.githubusercontent.com/{}/{}/reminder.json?t={}".format(repo, ref, int(time.time()))
+            url = "https://raw.githubusercontent.com/{}/{}/{}?t={}".format(repo, ref, cfg.get("note", "reminder.json"), int(time.time()))
             hdrs = {"Cache-Control": "no-cache"}
             if cfg.get("token"):
                 hdrs["Authorization"] = "token " + cfg["token"]
