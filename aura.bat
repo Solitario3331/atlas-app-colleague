@@ -1,10 +1,10 @@
 @echo off
-rem Starts Aura. The "Aura" desktop shortcut points here.
+rem Starts Atlas. The "Atlas" desktop shortcut points here.
 rem theme.txt (optional, one word: hermes) picks the professional look; no file = cyberpunk look.
 rem ollama_url.txt (optional) = address of the PC whose graphics card runs Qwen.
 cd /d "%~dp0"
 if not exist .venv\Scripts\pythonw.exe (
-  echo Aura is not set up yet. Double-click the setup file first.
+  echo Atlas is not set up yet. Double-click the setup file first.
   pause
   exit /b
 )

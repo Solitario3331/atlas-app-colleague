@@ -1,8 +1,8 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-title Install Aura
-echo ==== Install Aura (run this once) ====
+title Install Atlas
+echo ==== Install Atlas (run this once) ====
 echo.
 set WHERE=1
 set LOOK=1
@@ -40,10 +40,10 @@ if errorlevel 1 (
 echo OK
 
 echo.
-echo STEP 2 of 5: Aura's parts
+echo STEP 2 of 5: Atlas's parts
 if not exist .venv\Scripts\python.exe python -m venv .venv
 if not exist .venv\Scripts\python.exe (
-  echo Could not set up Python for Aura. Restart the PC and run install.bat again.
+  echo Could not set up Python for Atlas. Restart the PC and run install.bat again.
   pause
   exit /b
 )
@@ -59,7 +59,7 @@ echo.
 echo STEP 3 of 5: Desktop icon and look
 if "%LOOK%"=="2" (> theme.txt echo hermes) else (if exist theme.txt del theme.txt)
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0make_shortcut.ps1"
-if errorlevel 1 (echo Could not make the icon.) else (echo Aura icon is on your desktop.)
+if errorlevel 1 (echo Could not make the icon.) else (echo Atlas icon is on your desktop.)
 
 echo.
 echo STEP 4 of 5: The free helper (Qwen)
@@ -118,5 +118,5 @@ echo A Claude window opens now. Sign in with YOUR Claude account, then type /exi
 start "Claude sign-in" /wait cmd /c claude
 
 echo.
-echo ==== Done. Open "Aura" from your desktop. ====
+echo ==== Done. Open "Atlas" from your desktop. ====
 pause

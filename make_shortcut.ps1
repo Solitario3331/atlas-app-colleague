@@ -1,7 +1,7 @@
 param([switch]$IfMissing)
 # Puts an "Atlas" icon on the desktop (and in the Start menu) that opens the app directly.
-# The shortcut carries the Aura icon AND the app id "Aura.App" (same id the app sets on itself),
-# so the taskbar shows the Aura icon and groups the running window with this shortcut.
+# The shortcut carries the Atlas icon AND the app id "Aura.App" (same id the app sets on itself),
+# so the taskbar shows the Atlas icon and groups the running window with this shortcut.
 # -IfMissing: only create missing shortcuts, and repair old ones that lack the id or point elsewhere.
 $ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path

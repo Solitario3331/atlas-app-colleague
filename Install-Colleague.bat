@@ -1,10 +1,10 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-title Install Aura on my own PC
+title Install Atlas on my own PC
 rem Updates for this PC come from the colleague repo (never from the other one). Updates never overwrite this file.
-> "%~dp0update.json" echo {"repo":"Solitario3331/aura-app-colleague","branch":"main","token":""}
-echo ==== Install Aura: the free helper runs on YOUR PC, professional look ====
+> "%~dp0update.json" echo {"repo":"Solitario3331/atlas-app-colleague","branch":"main","token":""}
+echo ==== Install Atlas: the free helper runs on YOUR PC, professional look ====
 echo.
 where ollama >nul 2>&1
 if errorlevel 1 (
